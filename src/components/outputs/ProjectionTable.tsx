@@ -56,6 +56,7 @@ interface Column {
   getValue: (yr: YearProjection, mode: DollarMode) => string | number;
   align?: 'left' | 'right';
   numeric?: boolean;
+  highlight?: boolean;
 }
 
 const columns: Column[] = [
@@ -70,6 +71,16 @@ const columns: Column[] = [
     label: 'Age',
     getValue: (yr) => yr.age,
     align: 'left',
+  },
+  {
+    key: 'portfolio',
+    label: 'Portfolio Balance',
+    shortLabel: 'Balance',
+    getValue: (yr, mode) =>
+      fmtUSD(mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd),
+    align: 'right',
+    numeric: true,
+    highlight: true,
   },
   {
     key: 'earnedIncome',
@@ -116,22 +127,14 @@ const columns: Column[] = [
   },
   {
     key: 'net',
-    label: 'Net',
+    label: 'Net Cash Flow',
+    shortLabel: 'Net',
     getValue: (yr, mode) => {
       const income = mode === 'real' ? yr.totalIncomeReal : yr.totalIncome;
       const expenses =
         mode === 'real' ? yr.totalExpensesReal : yr.totalExpenses;
       return fmtUSD(income - expenses - yr.totalTax);
     },
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'portfolio',
-    label: 'Portfolio Balance',
-    shortLabel: 'Portfolio',
-    getValue: (yr, mode) =>
-      fmtUSD(mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd),
     align: 'right',
     numeric: true,
   },
@@ -193,9 +196,9 @@ export default function ProjectionTable() {
               {columns.map((col) => (
                 <th
                   key={col.key}
-                  className={`whitespace-nowrap px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gray-600 ${
+                  className={`whitespace-nowrap px-3 py-2.5 text-xs font-semibold uppercase tracking-wider ${
                     col.align === 'right' ? 'text-right' : 'text-left'
-                  }`}
+                  } ${col.highlight ? 'text-blue-700 bg-blue-50/50' : 'text-gray-600'}`}
                 >
                   {col.shortLabel ?? col.label}
                 </th>
@@ -224,7 +227,9 @@ export default function ProjectionTable() {
                       key={col.key}
                       className={`whitespace-nowrap px-3 py-2 tabular-nums ${
                         col.align === 'right' ? 'text-right' : 'text-left'
-                      } ${col.numeric ? 'font-mono text-xs' : 'text-sm'} text-gray-800`}
+                      } ${col.numeric ? 'font-mono text-xs' : 'text-sm'} ${
+                        col.highlight ? 'font-semibold text-gray-900 bg-blue-50/30' : 'text-gray-800'
+                      }`}
                     >
                       {col.getValue(yr, mode)}
                     </td>

@@ -664,7 +664,10 @@ export function runProjection(plan: FirePlan): YearProjection[] {
   const projections: YearProjection[] = [];
   const currentYear = new Date().getFullYear();
   const startAge = plan.personal.age;
-  const endAge = Math.max(plan.personal.lifeExpectancy, 100);
+  const endAge = Math.max(
+    plan.personal.lifeExpectancy,
+    plan.personal.spouseLifeExpectancy ?? 0,
+  );
   const birthYear = currentYear - startAge;
 
   // Mutable account balances

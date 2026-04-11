@@ -1,16 +1,15 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useCallback } from 'react';
 import {
   Bar,
-  Line,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   Legend,
   ResponsiveContainer,
-  ComposedChart,
+  BarChart,
   ReferenceLine,
 } from 'recharts';
 import { BarChart3 } from 'lucide-react';
@@ -39,30 +38,125 @@ function fmtFull(value: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+
+const COLORS = {
+  earned: '#3b82f6',
+  spouse: '#60a5fa',
+  ss: '#10b981',
+  pension: '#8b5cf6',
+  withdrawals: '#0d9488',
+  inheritance: '#ec4899',
+  living: '#f59e0b',
+  housing: '#f97316',
+  healthcare: '#ef4444',
+  taxes: '#6b7280',
+  other: '#a78bfa',
+};
+
+// ---------------------------------------------------------------------------
 // Custom Tooltip
 // ---------------------------------------------------------------------------
 
+interface TooltipRow {
+  label: string;
+  value: number;
+  color: string;
+}
+
 function ChartTooltip({ active, payload, label }: {
   active?: boolean;
-  payload?: Array<{ name: string; value: number; color: string; fill?: string }>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  payload?: any[];
   label?: number;
 }) {
   if (!active || !payload?.length) return null;
+
+  // Extract the raw data point from the first payload entry
+  const data = payload[0]?.payload;
+  if (!data) return null;
+
+  const incomeRows: TooltipRow[] = [
+    { label: 'Earned Income', value: data.incEarned, color: COLORS.earned },
+    { label: 'Spouse Income', value: data.incSpouse, color: COLORS.spouse },
+    { label: 'Social Security', value: data.incSS, color: COLORS.ss },
+    { label: 'Pension', value: data.incPension, color: COLORS.pension },
+    { label: 'Withdrawals', value: data.incWithdrawals, color: COLORS.withdrawals },
+    { label: 'Inheritance', value: data.incInheritance, color: COLORS.inheritance },
+  ].filter((r) => r.value > 0);
+
+  const expenseRows: TooltipRow[] = [
+    { label: 'Living Expenses', value: data.expLiving, color: COLORS.living },
+    { label: 'Housing', value: data.expHousing, color: COLORS.housing },
+    { label: 'Healthcare', value: data.expHealthcare, color: COLORS.healthcare },
+    { label: 'Taxes', value: data.expTaxes, color: COLORS.taxes },
+    { label: 'Other', value: data.expOther, color: COLORS.other },
+  ].filter((r) => r.value > 0);
+
+  const totalIncome = incomeRows.reduce((s, r) => s + r.value, 0);
+  const totalExpenses = expenseRows.reduce((s, r) => s + r.value, 0);
+
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-lg">
-      <p className="mb-1.5 font-semibold text-gray-900">Age {label}</p>
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-2 text-xs">
-          <span
-            className="inline-block h-2.5 w-2.5 rounded-sm"
-            style={{ backgroundColor: p.color || p.fill }}
-          />
-          <span className="text-gray-600">{p.name}:</span>
-          <span className="font-medium text-gray-900">
-            {fmtFull(p.value)}
+    <div className="rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-lg min-w-[240px]">
+      <div className="flex items-center justify-between mb-2">
+        <span className="font-semibold text-gray-900">Age {label}</span>
+        <span className="text-xs text-gray-500">Balance: {fmtFull(data.portfolioBalance)}</span>
+      </div>
+
+      {/* Income breakdown */}
+      <div className="mb-2">
+        <div className="flex items-center justify-between text-xs font-semibold text-gray-700 mb-0.5">
+          <span>Income</span>
+          <span>{fmtFull(totalIncome)}</span>
+        </div>
+        {incomeRows.map((r, i) => (
+          <div key={i} className="flex items-center justify-between text-xs pl-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: r.color }} />
+              <span className="text-gray-500">{r.label}</span>
+            </div>
+            <span className="text-gray-700">{fmtFull(r.value)}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Expense breakdown */}
+      <div className="mb-2 pt-1 border-t border-gray-100">
+        <div className="flex items-center justify-between text-xs font-semibold text-gray-700 mb-0.5">
+          <span>Expenses</span>
+          <span>{fmtFull(totalExpenses)}</span>
+        </div>
+        {expenseRows.map((r, i) => (
+          <div key={i} className="flex items-center justify-between text-xs pl-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: r.color }} />
+              <span className="text-gray-500">{r.label}</span>
+            </div>
+            <span className="text-gray-700">{fmtFull(r.value)}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Net + Portfolio */}
+      <div className="pt-1 border-t border-gray-100 space-y-0.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-gray-700">Net Cash Flow</span>
+          <span className={`font-bold ${totalIncome >= totalExpenses ? 'text-emerald-600' : 'text-red-600'}`}>
+            {fmtFull(totalIncome - totalExpenses)}
           </span>
         </div>
-      ))}
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-gray-500">Portfolio Balance</span>
+          <span className="font-medium text-gray-700">{fmtFull(data.portfolioBalance)}</span>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-gray-500">Portfolio Change</span>
+          <span className={`font-medium ${data.portfolioChange >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+            {data.portfolioChange >= 0 ? '+' : ''}{fmtFull(data.portfolioChange)}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -73,24 +167,51 @@ function ChartTooltip({ active, payload, label }: {
 
 export default function IncomeExpenseChart() {
   const result = usePlanStore((s) => s.result);
-
   const plan = usePlanStore((s) => s.plan);
 
-  const { chartData, eventLines } = useMemo(() => {
-    if (!result) return { chartData: [], eventLines: [] };
+  const { chartData, eventLines, bgColors } = useMemo(() => {
+    if (!result) return { chartData: [], eventLines: [], bgColors: [] as string[] };
 
-    const data = result.projections.map((yr) => ({
-      age: yr.age,
-      earnedIncome: yr.earnedIncome,
-      spouseIncome: yr.spouseEarnedIncome,
-      socialSecurity: yr.socialSecurity + yr.spouseSocialSecurity,
-      pension: yr.pension,
-      withdrawals: yr.investmentIncome,
-      inheritance: yr.inheritanceReceived,
-      totalExpenses: yr.totalExpenses + yr.totalTax,
-    }));
+    const data = result.projections.map((yr, idx) => {
+      const otherExpenses =
+        yr.childEducation + yr.childSupport + yr.oneOffExpenses + yr.stressEventCosts;
+      const prevBalance = idx > 0 ? result.projections[idx - 1].portfolioEnd : yr.portfolioStart;
+      const portfolioChange = yr.portfolioEnd - prevBalance;
+      const changePct = prevBalance > 0 ? portfolioChange / prevBalance : 0;
 
-    // Collect key life events to annotate on the chart
+      // Background color: green for growth, red for decline, intensity based on magnitude
+      const absChange = Math.min(Math.abs(changePct), 0.15); // cap at 15% for color scaling
+      const alpha = 0.05 + absChange * 0.6; // range ~0.05 to ~0.14
+      const bgColor = portfolioChange >= 0
+        ? `rgba(16, 185, 129, ${alpha.toFixed(3)})` // green
+        : `rgba(239, 68, 68, ${alpha.toFixed(3)})`; // red
+
+      return {
+        age: yr.age,
+        // Income breakdown (stacked)
+        incEarned: yr.earnedIncome,
+        incSpouse: yr.spouseEarnedIncome,
+        incSS: yr.socialSecurity + yr.spouseSocialSecurity,
+        incPension: yr.pension,
+        incWithdrawals: yr.investmentIncome,
+        incInheritance: yr.inheritanceReceived,
+        // Expense breakdown (stacked)
+        expLiving: yr.livingExpenses,
+        expHousing: yr.housing,
+        expHealthcare: yr.healthcare,
+        expTaxes: yr.totalTax,
+        expOther: otherExpenses,
+        // For tooltip & background
+        portfolioBalance: yr.portfolioEnd,
+        portfolioChange,
+        bgColor,
+      };
+    });
+
+    // Build a lookup of bgColor by index for the background renderer
+    const bgColors = data.map((d) => d.bgColor);
+
+    // Collect key life events to annotate
     const lines: { age: number; label: string; color: string }[] = [];
     const seenAges = new Set<number>();
 
@@ -98,7 +219,6 @@ export default function IncomeExpenseChart() {
       if (seenAges.has(yr.age)) continue;
       for (const ev of yr.events) {
         if (seenAges.has(yr.age)) break;
-        // Filter to significant events only
         if (
           ev.includes('retired') || ev.includes('Retired') ||
           ev.includes('Social Security') ||
@@ -119,7 +239,6 @@ export default function IncomeExpenseChart() {
           const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
             ev.includes('Financial Independence');
           const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
-          // Shorten label for chart
           const short = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
           lines.push({ age: yr.age, label: short, color });
           seenAges.add(yr.age);
@@ -127,7 +246,6 @@ export default function IncomeExpenseChart() {
       }
     }
 
-    // Also add stress events and inheritances from the plan
     for (const se of plan.stressEvents) {
       if (se.enabled && !seenAges.has(se.startAge)) {
         lines.push({ age: se.startAge, label: se.name, color: '#ef4444' });
@@ -141,10 +259,18 @@ export default function IncomeExpenseChart() {
       }
     }
 
-    return { chartData: data, eventLines: lines.slice(0, 10) };
+    return { chartData: data, eventLines: lines.slice(0, 10), bgColors };
   }, [result, plan.stressEvents, plan.inheritances]);
 
-  // -- Empty state --
+  // Custom background shape that paints the full category slot with the portfolio-change color
+  const renderBg = useCallback((props: { x: number; y: number; width: number; height: number; index: number }) => {
+    const { x, y, width, height, index } = props;
+    const fill = bgColors[index] ?? 'transparent';
+    // Expand to cover the full category gap (approximate: widen by 50% on each side)
+    const expand = width * 0.3;
+    return <rect x={x - expand} y={y} width={width + expand * 2} height={height} fill={fill} />;
+  }, [bgColors]);
+
   if (!result) {
     return (
       <div className="rounded-xl border border-gray-200 bg-white p-8 text-center">
@@ -153,7 +279,7 @@ export default function IncomeExpenseChart() {
           Income vs. Expenses
         </h2>
         <p className="mt-1 text-sm text-gray-500">
-          Run a simulation to see income sources over time.
+          Run a simulation to see your income and expenses over time.
         </p>
       </div>
     );
@@ -162,20 +288,23 @@ export default function IncomeExpenseChart() {
   return (
     <section className="space-y-3">
       <h2 className="text-lg font-semibold text-gray-900">
-        Income Sources vs. Expenses
+        Income vs. Expenses
       </h2>
 
       <div className="rounded-xl border border-gray-200 bg-white p-4">
         <ResponsiveContainer width="100%" height={420}>
-          <ComposedChart
+          <BarChart
             data={chartData}
             margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+            barGap={1}
+            barCategoryGap="8%"
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
 
             <XAxis
               dataKey="age"
               tick={{ fontSize: 11, fill: '#6b7280' }}
+              interval="preserveStartEnd"
               label={{
                 value: 'Age',
                 position: 'insideBottom',
@@ -189,62 +318,26 @@ export default function IncomeExpenseChart() {
               width={70}
             />
 
-            <Tooltip content={<ChartTooltip />} />
+            <Tooltip content={<ChartTooltip />} cursor={false} />
 
             <Legend
               wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
             />
 
-            {/* Income stacked bars */}
-            <Bar
-              dataKey="earnedIncome"
-              name="Earned Income"
-              stackId="income"
-              fill="#3b82f6"
-              radius={[0, 0, 0, 0]}
-            />
-            <Bar
-              dataKey="spouseIncome"
-              name="Spouse Income"
-              stackId="income"
-              fill="#60a5fa"
-            />
-            <Bar
-              dataKey="socialSecurity"
-              name="Social Security"
-              stackId="income"
-              fill="#10b981"
-            />
-            <Bar
-              dataKey="pension"
-              name="Pension"
-              stackId="income"
-              fill="#8b5cf6"
-            />
-            <Bar
-              dataKey="withdrawals"
-              name="Withdrawals"
-              stackId="income"
-              fill="#f59e0b"
-            />
-            <Bar
-              dataKey="inheritance"
-              name="Inheritance"
-              stackId="income"
-              fill="#ec4899"
-              radius={[2, 2, 0, 0]}
-            />
+            {/* ── Income stacked bars (first bar gets the background heatmap) ── */}
+            <Bar dataKey="incEarned" name="Earned Income" stackId="income" fill={COLORS.earned} background={renderBg} />
+            <Bar dataKey="incSpouse" name="Spouse Income" stackId="income" fill={COLORS.spouse} />
+            <Bar dataKey="incSS" name="Social Security" stackId="income" fill={COLORS.ss} />
+            <Bar dataKey="incPension" name="Pension" stackId="income" fill={COLORS.pension} />
+            <Bar dataKey="incWithdrawals" name="Withdrawals" stackId="income" fill={COLORS.withdrawals} />
+            <Bar dataKey="incInheritance" name="Inheritance" stackId="income" fill={COLORS.inheritance} radius={[2, 2, 0, 0]} />
 
-            {/* Expense line overlay */}
-            <Line
-              type="monotone"
-              dataKey="totalExpenses"
-              name="Expenses + Tax"
-              stroke="#ef4444"
-              strokeWidth={2.5}
-              dot={false}
-              activeDot={{ r: 4, fill: '#ef4444' }}
-            />
+            {/* ── Expense stacked bars ── */}
+            <Bar dataKey="expLiving" name="Living Expenses" stackId="expenses" fill={COLORS.living} />
+            <Bar dataKey="expHousing" name="Housing" stackId="expenses" fill={COLORS.housing} />
+            <Bar dataKey="expHealthcare" name="Healthcare" stackId="expenses" fill={COLORS.healthcare} />
+            <Bar dataKey="expTaxes" name="Taxes" stackId="expenses" fill={COLORS.taxes} />
+            <Bar dataKey="expOther" name="Other Costs" stackId="expenses" fill={COLORS.other} radius={[2, 2, 0, 0]} />
 
             {/* Event annotation lines */}
             {eventLines.map((ev, i) => (
@@ -262,12 +355,12 @@ export default function IncomeExpenseChart() {
                 }}
               />
             ))}
-          </ComposedChart>
+          </BarChart>
         </ResponsiveContainer>
 
         <p className="mt-3 border-t border-gray-100 pt-2 text-center text-xs text-gray-400">
-          Stacked bars show income sources. Red line shows total expenses
-          including taxes.
+          Left bar = income sources (stacked). Right bar = expenses + taxes (stacked).
+          Green background = portfolio grew that year. Red background = portfolio declined. Hover for full breakdown.
         </p>
       </div>
     </section>

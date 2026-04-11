@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import { Home, ArrowDownRight } from 'lucide-react';
 
@@ -79,14 +80,37 @@ function useRentSync() {
   return { setRentExpense, removeRentExpense, currentRentAnnual };
 }
 
+/** Compute monthly P&I payment from balance, annual rate, and years remaining. */
+function computeMonthlyPayment(balance: number, annualRate: number, years: number): number {
+  if (balance <= 0 || years <= 0) return 0;
+  if (annualRate <= 0) return Math.round(balance / (years * 12));
+  const r = annualRate / 12;
+  const n = years * 12;
+  return Math.round((balance * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
+}
+
 export default function HousingTab() {
   const housing = usePlanStore((s) => s.plan.housing);
   const personal = usePlanStore((s) => s.plan.personal);
   const updateHousing = usePlanStore((s) => s.updateHousing);
   const { setRentExpense, removeRentExpense, currentRentAnnual } = useRentSync();
 
+  // Derive monthly payment from balance, rate, and years
+  const monthlyPayment = computeMonthlyPayment(
+    housing.mortgageBalance,
+    housing.mortgageRate,
+    housing.mortgageYearsLeft,
+  );
+
+  // Keep the store in sync so the projection engine uses the right value
+  useEffect(() => {
+    if (monthlyPayment !== housing.monthlyMortgagePayment) {
+      updateHousing({ monthlyMortgagePayment: monthlyPayment });
+    }
+  }, [monthlyPayment, housing.monthlyMortgagePayment, updateHousing]);
+
   const annualPropertyTax = Math.round(housing.homeValue * housing.propertyTaxRate);
-  const annualMortgage = housing.monthlyMortgagePayment * 12;
+  const annualMortgage = monthlyPayment * 12;
   const totalAnnualHousingCost = housing.ownsHome
     ? annualMortgage + annualPropertyTax + housing.homeInsurance + housing.maintenanceAnnual
     : 0;
@@ -224,12 +248,15 @@ export default function HousingTab() {
                 />
               </div>
 
-              <CurrencyInput
-                label="Monthly Mortgage Payment"
-                value={housing.monthlyMortgagePayment}
-                onChange={(v) => updateHousing({ monthlyMortgagePayment: v })}
-                helpText="Principal + interest (P&I)"
-              />
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Monthly Payment (P&amp;I)</label>
+                <div className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-800 font-mono">
+                  ${formatCurrency(monthlyPayment)}
+                </div>
+                <p className="text-xs text-gray-500 mt-1">
+                  Calculated from balance, rate &amp; term
+                </p>
+              </div>
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Property Tax Rate</label>
