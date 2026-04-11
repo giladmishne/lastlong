@@ -40,7 +40,7 @@ export default function AssumptionsTab() {
               type="range"
               min={3}
               max={12}
-              step={0.5}
+              step={0.25}
               value={assumptions.nominalReturnRate * 100}
               onChange={(e) =>
                 updateAssumptions({ nominalReturnRate: Number(e.target.value) / 100 })
@@ -52,6 +52,10 @@ export default function AssumptionsTab() {
               <span>7% (historical avg)</span>
               <span>12% (aggressive)</span>
             </div>
+            <p className="text-xs text-gray-400 mt-2">
+              S&amp;P 500 nominal total return: ~10% (last 30yr), ~13% (last 10yr), ~10.5% (last 20yr).
+              After inflation: ~7% long-term average.
+            </p>
           </div>
 
           <div>
@@ -77,7 +81,7 @@ export default function AssumptionsTab() {
                   type="range"
                   min={2}
                   max={8}
-                  step={0.5}
+                  step={0.25}
                   value={assumptions.conservativeReturnRate * 100}
                   onChange={(e) =>
                     updateAssumptions({ conservativeReturnRate: Number(e.target.value) / 100 })
@@ -111,7 +115,7 @@ export default function AssumptionsTab() {
               type="range"
               min={1}
               max={6}
-              step={0.5}
+              step={0.25}
               value={assumptions.inflationRate * 100}
               onChange={(e) =>
                 updateAssumptions({ inflationRate: Number(e.target.value) / 100 })
@@ -123,6 +127,9 @@ export default function AssumptionsTab() {
               <span>3% (Fed target)</span>
               <span>6% (high)</span>
             </div>
+            <p className="text-xs text-gray-400 mt-2">
+              US CPI average: ~2.5% (last 20yr), ~3.2% (last 10yr includes 2021-22 spike), ~2.9% (long-term 1926-2024).
+            </p>
           </div>
 
           <div>
@@ -133,7 +140,7 @@ export default function AssumptionsTab() {
               type="range"
               min={3}
               max={8}
-              step={0.5}
+              step={0.25}
               value={assumptions.healthcareInflationRate * 100}
               onChange={(e) =>
                 updateAssumptions({ healthcareInflationRate: Number(e.target.value) / 100 })
@@ -145,6 +152,9 @@ export default function AssumptionsTab() {
               <span>5.5% (historical)</span>
               <span>8%</span>
             </div>
+            <p className="text-xs text-gray-400 mt-2">
+              Medical CPI has averaged ~4-5.5% over the last 20 years, consistently outpacing general inflation.
+            </p>
           </div>
         </div>
       </div>
@@ -315,6 +325,9 @@ export default function AssumptionsTab() {
             <span>4% (traditional)</span>
             <span>6% (aggressive)</span>
           </div>
+          <p className="text-xs text-gray-400 mt-2">
+            The 4% rule (Trinity Study) targets 30yr horizons. For early retirees (40-60yr horizons), 3.25-3.5% is safer per ERN research.
+          </p>
         </div>
       </div>
 

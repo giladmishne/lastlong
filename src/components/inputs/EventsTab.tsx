@@ -7,6 +7,24 @@ import {
   STRESS_EVENT_PRESETS,
 } from '../../engine/types';
 import type { OneOffExpense, Inheritance, StressEvent } from '../../engine/types';
+
+const PRESET_EMOJI: Record<string, string> = {
+  relocation: '📦',
+  localMove: '🏡',
+  majorSurgery: '🏥',
+  chronicDiagnosis: '💊',
+  parentCareAssisted: '🏠',
+  parentCareInHome: '👴',
+  parentEmergency: '🚑',
+  kitchenRenovation: '🍳',
+  roofReplacement: '🔨',
+  newCar: '🚗',
+  usedCar: '🚙',
+  startBusiness: '💼',
+  legalDispute: '⚖️',
+  divorceSettlement: '📄',
+  naturalDisaster: '🌊',
+};
 import {
   Calendar,
   Plus,
@@ -113,7 +131,7 @@ function OneOffExpensesSection() {
               className="px-3 py-1.5 text-xs bg-gray-100 text-gray-700 rounded-full hover:bg-blue-50 hover:text-blue-700 transition-colors border border-gray-200"
               title={`${preset.description} - $${formatCurrency(preset.amount)}`}
             >
-              {preset.name}
+              {PRESET_EMOJI[key] ?? '📌'} {preset.name}
             </button>
           ))}
         </div>

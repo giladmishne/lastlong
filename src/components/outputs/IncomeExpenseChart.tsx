@@ -11,6 +11,7 @@ import {
   Legend,
   ResponsiveContainer,
   ComposedChart,
+  ReferenceLine,
 } from 'recharts';
 import { BarChart3 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
@@ -73,10 +74,12 @@ function ChartTooltip({ active, payload, label }: {
 export default function IncomeExpenseChart() {
   const result = usePlanStore((s) => s.result);
 
-  const chartData = useMemo(() => {
-    if (!result) return [];
+  const plan = usePlanStore((s) => s.plan);
 
-    return result.projections.map((yr) => ({
+  const { chartData, eventLines } = useMemo(() => {
+    if (!result) return { chartData: [], eventLines: [] };
+
+    const data = result.projections.map((yr) => ({
       age: yr.age,
       earnedIncome: yr.earnedIncome,
       spouseIncome: yr.spouseEarnedIncome,
@@ -86,7 +89,60 @@ export default function IncomeExpenseChart() {
       inheritance: yr.inheritanceReceived,
       totalExpenses: yr.totalExpenses + yr.totalTax,
     }));
-  }, [result]);
+
+    // Collect key life events to annotate on the chart
+    const lines: { age: number; label: string; color: string }[] = [];
+    const seenAges = new Set<number>();
+
+    for (const yr of result.projections) {
+      if (seenAges.has(yr.age)) continue;
+      for (const ev of yr.events) {
+        if (seenAges.has(yr.age)) break;
+        // Filter to significant events only
+        if (
+          ev.includes('retired') || ev.includes('Retired') ||
+          ev.includes('Social Security') ||
+          ev.includes('college') || ev.includes('College') ||
+          ev.includes('Recession') || ev.includes('recession') ||
+          ev.includes('AI') || ev.includes('Pandemic') || ev.includes('pandemic') ||
+          ev.includes('Stagflation') || ev.includes('Bear Market') ||
+          ev.includes('Health Crisis') || ev.includes('Housing') ||
+          ev.includes('Inheritance') || ev.includes('inheritance') ||
+          ev.includes('Financial Independence') ||
+          ev.includes('RMD') ||
+          ev.includes('income reduced') || ev.includes('Income changed')
+        ) {
+          const isNegative = ev.includes('reduced') || ev.includes('Recession') ||
+            ev.includes('recession') || ev.includes('AI') || ev.includes('Pandemic') ||
+            ev.includes('Stagflation') || ev.includes('Bear') || ev.includes('Crisis') ||
+            ev.includes('Housing');
+          const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
+            ev.includes('Financial Independence');
+          const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
+          // Shorten label for chart
+          const short = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
+          lines.push({ age: yr.age, label: short, color });
+          seenAges.add(yr.age);
+        }
+      }
+    }
+
+    // Also add stress events and inheritances from the plan
+    for (const se of plan.stressEvents) {
+      if (se.enabled && !seenAges.has(se.startAge)) {
+        lines.push({ age: se.startAge, label: se.name, color: '#ef4444' });
+        seenAges.add(se.startAge);
+      }
+    }
+    for (const inh of plan.inheritances) {
+      if (!seenAges.has(inh.expectedAge)) {
+        lines.push({ age: inh.expectedAge, label: `Inheritance: ${inh.description}`, color: '#10b981' });
+        seenAges.add(inh.expectedAge);
+      }
+    }
+
+    return { chartData: data, eventLines: lines.slice(0, 10) };
+  }, [result, plan.stressEvents, plan.inheritances]);
 
   // -- Empty state --
   if (!result) {
@@ -189,6 +245,23 @@ export default function IncomeExpenseChart() {
               dot={false}
               activeDot={{ r: 4, fill: '#ef4444' }}
             />
+
+            {/* Event annotation lines */}
+            {eventLines.map((ev, i) => (
+              <ReferenceLine
+                key={i}
+                x={ev.age}
+                stroke={ev.color}
+                strokeDasharray="4 3"
+                strokeOpacity={0.7}
+                label={{
+                  value: ev.label,
+                  position: i % 2 === 0 ? 'top' : 'insideTopRight',
+                  style: { fontSize: 9, fill: ev.color, fontWeight: 500 },
+                  angle: 0,
+                }}
+              />
+            ))}
           </ComposedChart>
         </ResponsiveContainer>
 

@@ -47,27 +47,27 @@ interface QuickPreset {
 
 const QUICK_PRESETS: QuickPreset[] = [
   {
-    label: 'Young Professional',
+    label: '🧑‍💻 Young Professional',
     description: '28, single, starting FIRE journey',
     values: { age: 28, spouseAge: null, filingStatus: 'single', lifeExpectancy: 85, spouseLifeExpectancy: null },
   },
   {
-    label: 'DINK Couple',
+    label: '👫 DINK Couple',
     description: '35/33, married, dual income',
     values: { age: 35, spouseAge: 33, filingStatus: 'married', lifeExpectancy: 85, spouseLifeExpectancy: 87 },
   },
   {
-    label: 'Mid-Career Family',
+    label: '👨‍👩‍👧‍👦 Mid-Career Family',
     description: '42/40, married, growing family',
     values: { age: 42, spouseAge: 40, filingStatus: 'married', lifeExpectancy: 84, spouseLifeExpectancy: 87 },
   },
   {
-    label: 'Late Starter',
+    label: '🏃 Late Starter',
     description: '50, single, catching up',
     values: { age: 50, spouseAge: null, filingStatus: 'single', lifeExpectancy: 84, spouseLifeExpectancy: null },
   },
   {
-    label: 'Near Retirement',
+    label: '🏖️ Near Retirement',
     description: '58/56, married, final stretch',
     values: { age: 58, spouseAge: 56, filingStatus: 'married', lifeExpectancy: 85, spouseLifeExpectancy: 88 },
   },

@@ -113,26 +113,43 @@ export default function PortfolioChart() {
       };
     });
 
-    // Collect event markers from projections
-    const markers: { age: number; label: string; value: number }[] = [];
+    // Collect event markers from projections — filter to significant events
+    const markers: { age: number; label: string; value: number; color: string }[] = [];
+    const seen = new Set<number>();
     for (const yr of result.projections) {
+      if (seen.has(yr.age)) continue;
       for (const ev of yr.events) {
-        const val =
-          mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd;
-        markers.push({ age: yr.age, label: ev, value: val });
+        if (seen.has(yr.age)) break;
+        if (
+          ev.includes('retired') || ev.includes('Retired') ||
+          ev.includes('Social Security') ||
+          ev.includes('college') || ev.includes('College') ||
+          ev.includes('Recession') || ev.includes('recession') ||
+          ev.includes('AI') || ev.includes('Pandemic') || ev.includes('pandemic') ||
+          ev.includes('Stagflation') || ev.includes('Bear Market') ||
+          ev.includes('Health Crisis') || ev.includes('Housing') ||
+          ev.includes('Inheritance') || ev.includes('inheritance') ||
+          ev.includes('Financial Independence') ||
+          ev.includes('RMD') ||
+          ev.includes('income reduced') || ev.includes('Income changed')
+        ) {
+          const val = mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd;
+          const isNegative = ev.includes('reduced') || ev.includes('Recession') ||
+            ev.includes('recession') || ev.includes('AI') || ev.includes('Pandemic') ||
+            ev.includes('Stagflation') || ev.includes('Bear') || ev.includes('Crisis');
+          const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
+            ev.includes('Financial Independence');
+          const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
+          const short = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
+          markers.push({ age: yr.age, label: short, value: val, color });
+          seen.add(yr.age);
+        }
       }
     }
-    // Deduplicate by age (take first event per age)
-    const seen = new Set<number>();
-    const uniqueMarkers = markers.filter((m) => {
-      if (seen.has(m.age)) return false;
-      seen.add(m.age);
-      return true;
-    });
 
     return {
       chartData: data,
-      eventMarkers: uniqueMarkers.slice(0, 8), // limit markers for readability
+      eventMarkers: markers.slice(0, 10),
       hasMonteCarlo: hasMC,
     };
   }, [result, mode]);
@@ -306,14 +323,28 @@ export default function PortfolioChart() {
               />
             )}
 
-            {/* Event markers */}
+            {/* Event markers: labeled vertical lines + dots */}
+            {eventMarkers.map((m, i) => (
+              <ReferenceLine
+                key={`line-${i}`}
+                x={m.age}
+                stroke={m.color}
+                strokeDasharray="4 3"
+                strokeOpacity={0.6}
+                label={{
+                  value: m.label,
+                  position: i % 2 === 0 ? 'top' : 'insideTopRight',
+                  style: { fontSize: 9, fill: m.color, fontWeight: 500 },
+                }}
+              />
+            ))}
             {eventMarkers.map((m, i) => (
               <ReferenceDot
-                key={i}
+                key={`dot-${i}`}
                 x={m.age}
                 y={m.value}
                 r={4}
-                fill="#f59e0b"
+                fill={m.color}
                 stroke="#fff"
                 strokeWidth={2}
               />

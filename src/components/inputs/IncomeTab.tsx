@@ -138,7 +138,7 @@ export default function IncomeTab() {
           <h3 className="text-lg font-semibold text-gray-900">Planned Income Changes</h3>
         </div>
         <p className="text-sm text-gray-500 mb-4">
-          Add career changes, sabbaticals, part-time transitions, or other income shifts.
+          Add career changes, sabbaticals, part-time transitions, or other income shifts. Each change sets your new base income from that age onward, with annual raises continuing from the new amount.
         </p>
 
         {income.incomeChanges.length > 0 && (
