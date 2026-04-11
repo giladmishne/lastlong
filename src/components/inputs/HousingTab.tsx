@@ -30,7 +30,7 @@ function CurrencyInput({
         <input
           type="text"
           value={formatCurrency(value)}
-          onChange={(e) => onChange(parseCurrency(e.target.value))}
+          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
           className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
         />
       </div>
@@ -81,6 +81,7 @@ function useRentSync() {
 
 export default function HousingTab() {
   const housing = usePlanStore((s) => s.plan.housing);
+  const personal = usePlanStore((s) => s.plan.personal);
   const updateHousing = usePlanStore((s) => s.updateHousing);
   const { setRentExpense, removeRentExpense, currentRentAnnual } = useRentSync();
 
@@ -151,7 +152,7 @@ export default function HousingTab() {
                 type="text"
                 value={formatCurrency(monthlyRent)}
                 onChange={(e) => {
-                  const monthly = parseCurrency(e.target.value);
+                  const monthly = Math.max(0, parseCurrency(e.target.value));
                   setRentExpense(monthly * 12);
                 }}
                 className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
@@ -194,9 +195,10 @@ export default function HousingTab() {
                     max={15}
                     step={0.125}
                     value={parseFloat((housing.mortgageRate * 100).toFixed(3))}
-                    onChange={(e) =>
-                      updateHousing({ mortgageRate: Number(e.target.value) / 100 })
-                    }
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(15, Number(e.target.value)));
+                      updateHousing({ mortgageRate: v / 100 });
+                    }}
                     className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
@@ -208,11 +210,12 @@ export default function HousingTab() {
                 <input
                   type="number"
                   min={0}
-                  max={30}
+                  max={40}
                   value={housing.mortgageYearsLeft}
-                  onChange={(e) =>
-                    updateHousing({ mortgageYearsLeft: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const v = Math.max(0, Math.min(40, Number(e.target.value)));
+                    updateHousing({ mortgageYearsLeft: v });
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />
               </div>
@@ -233,9 +236,10 @@ export default function HousingTab() {
                     max={5}
                     step={0.05}
                     value={parseFloat((housing.propertyTaxRate * 100).toFixed(2))}
-                    onChange={(e) =>
-                      updateHousing({ propertyTaxRate: Number(e.target.value) / 100 })
-                    }
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(5, Number(e.target.value)));
+                      updateHousing({ propertyTaxRate: v / 100 });
+                    }}
                     className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
@@ -303,10 +307,13 @@ export default function HousingTab() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Downsize Age</label>
                   <input
                     type="number"
-                    min={50}
-                    max={95}
+                    min={personal.age + 1}
+                    max={100}
                     value={housing.downsizeAge}
-                    onChange={(e) => updateHousing({ downsizeAge: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const v = Math.max(personal.age + 1, Math.min(100, Number(e.target.value)));
+                      updateHousing({ downsizeAge: v });
+                    }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                   <p className="text-xs text-gray-500 mt-1">When you plan to sell and downsize</p>

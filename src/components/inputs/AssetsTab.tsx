@@ -30,7 +30,7 @@ function CurrencyInput({
         <input
           type="text"
           value={formatCurrency(value)}
-          onChange={(e) => onChange(parseCurrency(e.target.value))}
+          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
           className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
         />
       </div>

@@ -55,7 +55,7 @@ function CurrencyInput({
         <input
           type="text"
           value={formatCurrency(value)}
-          onChange={(e) => onChange(parseCurrency(e.target.value))}
+          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
           className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
         />
       </div>
@@ -113,7 +113,10 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
             min={0}
             max={30}
             value={child.age}
-            onChange={(e) => updateChild(index, { age: Number(e.target.value) })}
+            onChange={(e) => {
+              const v = Math.max(0, Math.min(30, Number(e.target.value)));
+              updateChild(index, { age: v });
+            }}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
           />
         </div>
@@ -225,11 +228,12 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
                 <input
                   type="number"
                   min={18}
-                  max={35}
+                  max={30}
                   value={child.supportStartAge}
-                  onChange={(e) =>
-                    updateChild(index, { supportStartAge: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const v = Math.max(18, Math.min(30, Number(e.target.value)));
+                    updateChild(index, { supportStartAge: v });
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />
                 <p className="text-xs text-gray-500 mt-1">When post-college support begins</p>
@@ -240,12 +244,13 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
                 </label>
                 <input
                   type="number"
-                  min={child.supportStartAge}
+                  min={child.supportStartAge + 1}
                   max={40}
                   value={child.supportEndAge}
-                  onChange={(e) =>
-                    updateChild(index, { supportEndAge: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const v = Math.max(child.supportStartAge + 1, Math.min(40, Number(e.target.value)));
+                    updateChild(index, { supportEndAge: v });
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />
                 <p className="text-xs text-gray-500 mt-1">When support stops (child is fully launched)</p>

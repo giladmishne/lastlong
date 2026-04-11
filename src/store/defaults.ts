@@ -101,6 +101,7 @@ export function createDefaultPlan(): FirePlan {
       glidPathStartStocks: 0.9,
       glidePathEndStocks: 0.5,
       glidePathYears: 20,
+      socialSecurityReduction: 0,
     },
   };
 }

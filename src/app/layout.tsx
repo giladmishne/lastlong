@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Will I Make It? — FIRE Planning Calculator",
+  title: "Last Long — FIRE & Retirement Planning Calculator",
   description: "Detailed financial independence and retirement planning calculator with Monte Carlo simulation, tax modeling, and life event planning.",
 };
 

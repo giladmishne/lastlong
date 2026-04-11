@@ -73,21 +73,23 @@ function OneOffExpensesSection() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState<OneOffExpense['category']>('other');
   const [amount, setAmount] = useState('');
-  const [age, setAge] = useState(personal.age + 5);
+  const [age, setAge] = useState(Math.max(personal.age, personal.age + 5));
   const [recurring, setRecurring] = useState(false);
-  const [recurringEndAge, setRecurringEndAge] = useState(personal.age + 15);
+  const [recurringEndAge, setRecurringEndAge] = useState(Math.max(personal.age + 1, personal.age + 15));
   const [inflationAdjusted, setInflationAdjusted] = useState(true);
 
   function addCustomExpense() {
     if (!name || !amount) return;
+    const clampedAge = Math.max(personal.age, Math.min(120, age));
+    const clampedAmount = Math.max(0, parseCurrency(amount));
     const expense: OneOffExpense = {
       id: generateId(),
       name,
       category,
-      amount: parseCurrency(amount),
-      age,
+      amount: clampedAmount,
+      age: clampedAge,
       recurring,
-      recurringEndAge: recurring ? recurringEndAge : undefined,
+      recurringEndAge: recurring ? Math.max(clampedAge + 1, Math.min(120, recurringEndAge)) : undefined,
       inflationAdjusted,
     };
     addOneOffExpense(expense);
@@ -235,9 +237,12 @@ function OneOffExpensesSection() {
             <input
               type="number"
               min={personal.age}
-              max={100}
+              max={120}
               value={age}
-              onChange={(e) => setAge(Number(e.target.value))}
+              onChange={(e) => {
+                const v = Math.max(personal.age, Math.min(120, Number(e.target.value)));
+                setAge(v);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
             />
           </div>
@@ -257,10 +262,13 @@ function OneOffExpensesSection() {
               <span className="text-xs text-gray-500">Until age</span>
               <input
                 type="number"
-                min={age}
-                max={100}
+                min={age + 1}
+                max={120}
                 value={recurringEndAge}
-                onChange={(e) => setRecurringEndAge(Number(e.target.value))}
+                onChange={(e) => {
+                  const v = Math.max(age + 1, Math.min(120, Number(e.target.value)));
+                  setRecurringEndAge(v);
+                }}
                 className="w-20 px-2 py-1 border border-gray-300 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none bg-white"
               />
             </div>
@@ -306,12 +314,15 @@ function InheritancesSection() {
 
   function handleAdd() {
     if (!desc || !amount) return;
+    const clampedAmount = Math.max(0, parseCurrency(amount));
+    const clampedAge = Math.max(personal.age, Math.min(120, expectedAge));
+    const clampedProb = Math.max(0, Math.min(100, probability));
     const inheritance: Inheritance = {
       id: generateId(),
       description: desc,
-      amount: parseCurrency(amount),
-      expectedAge,
-      probability: probability / 100,
+      amount: clampedAmount,
+      expectedAge: clampedAge,
+      probability: clampedProb / 100,
       taxable,
       isRetirementAccount,
     };
@@ -417,9 +428,12 @@ function InheritancesSection() {
             <input
               type="number"
               min={personal.age}
-              max={100}
+              max={120}
               value={expectedAge}
-              onChange={(e) => setExpectedAge(Number(e.target.value))}
+              onChange={(e) => {
+                const v = Math.max(personal.age, Math.min(120, Number(e.target.value)));
+                setExpectedAge(v);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
             />
           </div>
@@ -509,7 +523,8 @@ function StressEventsSection() {
     addStressEvent(event);
   }
 
-  function handleUpdateStartAge(id: string, age: number) {
+  function handleUpdateStartAge(id: string, raw: number) {
+    const age = Math.max(personal.age, Math.min(100, raw));
     // We need to remove and re-add since there's no updateStressEvent
     const existing = stressEvents.find((e) => e.id === id);
     if (!existing) return;

@@ -98,10 +98,10 @@ export default function Home() {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
               <h1 className="text-xl font-bold text-gray-900">
-                Will I Make It?
+                Last Long
               </h1>
               <span className="hidden sm:inline text-sm text-gray-500">
-                FIRE Planning Calculator
+                Will the money last?
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -150,6 +150,22 @@ export default function Home() {
           setActiveTab={setActiveTab}
         />
       )}
+
+      {/* Footer */}
+      <footer className="mt-auto border-t border-gray-200 bg-white py-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-gray-400">
+          Open source at{' '}
+          <a
+            href="https://github.com/giladmishne/lastlong"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gray-500 hover:text-gray-700 underline"
+          >
+            github.com/giladmishne/lastlong
+          </a>
+          {' '}&middot; Not financial advice
+        </div>
+      </footer>
     </div>
   );
 }
@@ -237,7 +253,7 @@ function ResultsView() {
   return (
     <div id="fire-results" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold text-gray-900">Your FIRE Analysis</h2>
+        <h2 className="text-2xl font-bold text-gray-900">Your Analysis</h2>
         <ExportButton />
       </div>
 

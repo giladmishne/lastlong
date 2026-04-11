@@ -16,7 +16,9 @@ function parseCurrency(raw: string): number {
 export default function IncomeTab() {
   const income = usePlanStore((s) => s.plan.income);
   const personal = usePlanStore((s) => s.plan.personal);
+  const assumptions = usePlanStore((s) => s.plan.assumptions);
   const updateIncome = usePlanStore((s) => s.updateIncome);
+  const updateAssumptions = usePlanStore((s) => s.updateAssumptions);
 
   const hasSpouse = personal.spouseAge !== null;
   const [autoCalcSS, setAutoCalcSS] = useState(income.estimatedSSBenefit === null);
@@ -64,7 +66,7 @@ export default function IncomeTab() {
               <input
                 type="text"
                 value={formatCurrency(income.earnedIncome)}
-                onChange={(e) => updateIncome({ earnedIncome: parseCurrency(e.target.value) })}
+                onChange={(e) => updateIncome({ earnedIncome: Math.max(0, parseCurrency(e.target.value)) })}
                 className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
             </div>
@@ -81,7 +83,10 @@ export default function IncomeTab() {
                 max={20}
                 step={0.5}
                 value={parseFloat((income.annualRaisePercent * 100).toFixed(1))}
-                onChange={(e) => updateIncome({ annualRaisePercent: Number(e.target.value) / 100 })}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(20, Number(e.target.value)));
+                  updateIncome({ annualRaisePercent: v / 100 });
+                }}
                 className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
@@ -102,7 +107,7 @@ export default function IncomeTab() {
                     type="text"
                     value={formatCurrency(income.spouseEarnedIncome)}
                     onChange={(e) =>
-                      updateIncome({ spouseEarnedIncome: parseCurrency(e.target.value) })
+                      updateIncome({ spouseEarnedIncome: Math.max(0, parseCurrency(e.target.value)) })
                     }
                     className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
@@ -118,9 +123,10 @@ export default function IncomeTab() {
                     max={20}
                     step={0.5}
                     value={parseFloat((income.spouseAnnualRaisePercent * 100).toFixed(1))}
-                    onChange={(e) =>
-                      updateIncome({ spouseAnnualRaisePercent: Number(e.target.value) / 100 })
-                    }
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(20, Number(e.target.value)));
+                      updateIncome({ spouseAnnualRaisePercent: v / 100 });
+                    }}
                     className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
@@ -179,10 +185,13 @@ export default function IncomeTab() {
             <label className="block text-xs font-medium text-gray-600 mb-1">At Age</label>
             <input
               type="number"
-              min={personal.age}
+              min={personal.age + 1}
               max={100}
               value={changeAge}
-              onChange={(e) => setChangeAge(Number(e.target.value))}
+              onChange={(e) => {
+                const v = Math.max(personal.age + 1, Math.min(100, Number(e.target.value)));
+                setChangeAge(v);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
             />
           </div>
@@ -272,17 +281,19 @@ export default function IncomeTab() {
               </label>
             </div>
             {!autoCalcSS && (
-              <div className="relative mt-2">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-                <input
-                  type="text"
-                  value={income.estimatedSSBenefit !== null ? formatCurrency(income.estimatedSSBenefit) : ''}
-                  onChange={(e) =>
-                    updateIncome({ estimatedSSBenefit: parseCurrency(e.target.value) })
-                  }
-                  className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-                <p className="text-xs text-gray-500 mt-1">Monthly benefit at your claiming age</p>
+              <div className="mt-2">
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
+                  <input
+                    type="text"
+                    value={income.estimatedSSBenefit !== null ? formatCurrency(income.estimatedSSBenefit) : ''}
+                    onChange={(e) =>
+                      updateIncome({ estimatedSSBenefit: Math.max(0, parseCurrency(e.target.value)) })
+                    }
+                    className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  />
+                </div>
+                <p className="text-xs text-gray-500 mt-1">Monthly benefit at your claiming age (find yours at ssa.gov)</p>
               </div>
             )}
           </div>
@@ -344,7 +355,7 @@ export default function IncomeTab() {
                           : ''
                       }
                       onChange={(e) =>
-                        updateIncome({ spouseSSBenefit: parseCurrency(e.target.value) })
+                        updateIncome({ spouseSSBenefit: Math.max(0, parseCurrency(e.target.value)) })
                       }
                       className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                     />
@@ -353,6 +364,32 @@ export default function IncomeTab() {
               </div>
             </>
           )}
+        </div>
+
+        {/* SS Benefit Reduction */}
+        <div className="mt-5 pt-4 border-t border-gray-200">
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Expected Benefit Reduction: {Math.round(assumptions.socialSecurityReduction * 100)}%
+          </label>
+          <input
+            type="range"
+            min={0}
+            max={40}
+            step={5}
+            value={Math.round(assumptions.socialSecurityReduction * 100)}
+            onChange={(e) =>
+              updateAssumptions({ socialSecurityReduction: Number(e.target.value) / 100 })
+            }
+            className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+          />
+          <div className="flex justify-between text-xs text-gray-400 mt-1">
+            <span>0% (no cut)</span>
+            <span>20% (CBO estimate)</span>
+            <span>40%</span>
+          </div>
+          <p className="text-xs text-gray-400 mt-2">
+            SS trust fund projected to be depleted by ~2033-2035. Without Congressional action, benefits could be cut ~20-25%. Set to 0% if you believe benefits will be maintained.
+          </p>
         </div>
       </div>
 
@@ -371,7 +408,7 @@ export default function IncomeTab() {
               <input
                 type="text"
                 value={formatCurrency(income.pension)}
-                onChange={(e) => updateIncome({ pension: parseCurrency(e.target.value) })}
+                onChange={(e) => updateIncome({ pension: Math.max(0, parseCurrency(e.target.value)) })}
                 className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
             </div>
@@ -382,10 +419,13 @@ export default function IncomeTab() {
             <label className="block text-sm font-medium text-gray-700 mb-1">Pension Start Age</label>
             <input
               type="number"
-              min={50}
-              max={80}
+              min={personal.age}
+              max={100}
               value={income.pensionStartAge}
-              onChange={(e) => updateIncome({ pensionStartAge: Number(e.target.value) })}
+              onChange={(e) => {
+                const v = Math.max(personal.age, Math.min(100, Number(e.target.value)));
+                updateIncome({ pensionStartAge: v });
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
             />
             <p className="text-xs text-gray-500 mt-1">Age when pension payments begin</p>

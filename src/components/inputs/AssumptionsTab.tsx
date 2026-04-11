@@ -6,6 +6,7 @@ import { Settings, TrendingUp, PieChart, ArrowDownRight, BarChart3, Target } fro
 
 export default function AssumptionsTab() {
   const assumptions = usePlanStore((s) => s.plan.assumptions);
+  const personal = usePlanStore((s) => s.plan.personal);
   const updateAssumptions = usePlanStore((s) => s.updateAssumptions);
 
   const withdrawalStrategies: { value: Assumptions['withdrawalStrategy']; label: string; desc: string }[] = [
@@ -405,19 +406,20 @@ export default function AssumptionsTab() {
             </div>
             <input
               type="range"
-              min={30}
-              max={75}
+              min={personal.age}
+              max={100}
               value={assumptions.targetRetirementAge}
-              onChange={(e) =>
-                updateAssumptions({ targetRetirementAge: Number(e.target.value) })
-              }
+              onChange={(e) => {
+                const v = Math.max(personal.age, Math.min(100, Number(e.target.value)));
+                updateAssumptions({ targetRetirementAge: v });
+              }}
               className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
             <div className="flex justify-between text-xs text-gray-400 mt-1">
-              <span>30 (leanFIRE)</span>
+              <span>{personal.age} (now)</span>
               <span>50 (FIRE)</span>
               <span>65 (traditional)</span>
-              <span>75</span>
+              <span>100</span>
             </div>
           </div>
         </div>

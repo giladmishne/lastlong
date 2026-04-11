@@ -96,7 +96,8 @@ export default function PersonalTab() {
     }
   }
 
-  function handleAgeChange(age: number) {
+  function handleAgeChange(raw: number) {
+    const age = Math.max(18, Math.min(100, raw));
     updatePersonal({ age, lifeExpectancy: lookupLifeExpectancy(age) });
   }
 
@@ -203,9 +204,10 @@ export default function PersonalTab() {
                 max={15}
                 step={0.1}
                 value={parseFloat((personal.stateEffectiveTaxRate * 100).toFixed(1))}
-                onChange={(e) =>
-                  updatePersonal({ stateEffectiveTaxRate: Number(e.target.value) / 100 })
-                }
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(15, Number(e.target.value)));
+                  updatePersonal({ stateEffectiveTaxRate: v / 100 });
+                }}
                 className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
@@ -222,10 +224,13 @@ export default function PersonalTab() {
             <div className="flex items-center gap-2">
               <input
                 type="number"
-                min={60}
-                max={110}
+                min={personal.age + 1}
+                max={120}
                 value={personal.lifeExpectancy}
-                onChange={(e) => updatePersonal({ lifeExpectancy: Number(e.target.value) })}
+                onChange={(e) => {
+                  const v = Math.max(personal.age + 1, Math.min(120, Number(e.target.value)));
+                  updatePersonal({ lifeExpectancy: v });
+                }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
               <button
@@ -274,7 +279,7 @@ export default function PersonalTab() {
                 max={100}
                 value={personal.spouseAge ?? ''}
                 onChange={(e) => {
-                  const age = Number(e.target.value);
+                  const age = Math.max(18, Math.min(100, Number(e.target.value)));
                   updatePersonal({
                     spouseAge: age,
                     spouseLifeExpectancy: lookupLifeExpectancy(age),
@@ -289,12 +294,14 @@ export default function PersonalTab() {
               <div className="flex items-center gap-2">
                 <input
                   type="number"
-                  min={60}
-                  max={110}
+                  min={(personal.spouseAge ?? 18) + 1}
+                  max={120}
                   value={personal.spouseLifeExpectancy ?? ''}
-                  onChange={(e) =>
-                    updatePersonal({ spouseLifeExpectancy: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const minLE = (personal.spouseAge ?? 18) + 1;
+                    const v = Math.max(minLE, Math.min(120, Number(e.target.value)));
+                    updatePersonal({ spouseLifeExpectancy: v });
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />
                 <button

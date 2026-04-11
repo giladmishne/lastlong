@@ -50,7 +50,7 @@ export default function ExpensesTab() {
 
   function addCategory() {
     if (!newName || !newAmount) return;
-    const cat: ExpenseCategory = { name: newName, annual: parseCurrency(newAmount) };
+    const cat: ExpenseCategory = { name: newName, annual: Math.max(0, parseCurrency(newAmount)) };
     const updated = [...expenses.categories, cat];
     const newTotal = updated.reduce((sum, c) => sum + c.annual, 0);
     updateExpenses({ categories: updated, totalAnnual: newTotal });
@@ -66,7 +66,7 @@ export default function ExpensesTab() {
 
   function saveEdit() {
     if (editIdx === null) return;
-    updateCategory(editIdx, { name: editName, annual: parseCurrency(editAmount) });
+    updateCategory(editIdx, { name: editName, annual: Math.max(0, parseCurrency(editAmount)) });
     setEditIdx(null);
   }
 
@@ -303,18 +303,19 @@ export default function ExpensesTab() {
               </label>
               <input
                 type="range"
-                min={50}
-                max={120}
+                min={0}
+                max={150}
                 value={expenses.retirementSpendingPercent}
-                onChange={(e) =>
-                  updateExpenses({ retirementSpendingPercent: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(150, Number(e.target.value)));
+                  updateExpenses({ retirementSpendingPercent: v });
+                }}
                 className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
               />
               <div className="flex justify-between text-xs text-gray-400 mt-1">
-                <span>50% (frugal)</span>
+                <span>0%</span>
                 <span>85% (typical)</span>
-                <span>120% (more active)</span>
+                <span>150%</span>
               </div>
               <p className="text-sm text-gray-600 mt-2">
                 = ${formatCurrency(Math.round(totalAnnual * (expenses.retirementSpendingPercent / 100)))}/year in retirement
@@ -335,7 +336,7 @@ export default function ExpensesTab() {
                       : ''
                   }
                   onChange={(e) =>
-                    updateExpenses({ retirementSpendingOverride: parseCurrency(e.target.value) })
+                    updateExpenses({ retirementSpendingOverride: Math.max(0, parseCurrency(e.target.value)) })
                   }
                   className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />

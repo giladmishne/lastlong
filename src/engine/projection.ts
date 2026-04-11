@@ -646,6 +646,13 @@ function getSocialSecurityIncome(
     }
   }
 
+  // Apply Social Security reduction (e.g., expected future benefit cuts)
+  const ssReduction = plan.assumptions.socialSecurityReduction ?? 0;
+  if (ssReduction > 0) {
+    primary *= 1 - ssReduction;
+    spouse *= 1 - ssReduction;
+  }
+
   return { primary, spouse, events };
 }
 

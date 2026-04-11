@@ -185,6 +185,8 @@ export interface Assumptions {
   glidPathStartStocks: number;
   glidePathEndStocks: number;
   glidePathYears: number;
+  // Social Security reduction (e.g., 0.20 = expect 20% cut from projected benefits)
+  socialSecurityReduction: number;
 }
 
 // ---------------------------------------------------------------------------
