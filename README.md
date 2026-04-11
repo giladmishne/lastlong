@@ -15,7 +15,7 @@
 
 Last Long models your entire financial life from today through retirement and beyond. You enter your current situation — income, assets, expenses, housing, children — and it projects year-by-year whether your money will last, accounting for taxes, inflation, Social Security, and the unexpected.
 
-Everything runs in the browser. No accounts, no data collection, no server-side storage. Your plan lives in your browser and can be shared via URL.
+Everything runs in the browser. No accounts, no data collection, no server-side storage. Your plan lives in your browser and can be shared via URL. Open source.
 
 ### Key Features
 
