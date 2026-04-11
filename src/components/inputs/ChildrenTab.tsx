@@ -143,7 +143,7 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
           </select>
           {child.collegeType !== 'none' && (
             <p className="text-xs text-gray-500 mt-1">
-              4-year estimate: ${formatCurrency(collegeCost)}
+              4-year estimate: ${formatCurrency(collegeCost)} (today&apos;s dollars, inflation-adjusted at college age {18 - child.age > 0 ? `in ${18 - child.age} yrs` : 'now'})
             </p>
           )}
         </div>
@@ -189,35 +189,39 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
 
         {supportOpen && (
           <div className="px-4 pb-4 pt-1 border-t border-gray-100">
+            <p className="text-xs text-gray-500 mb-3">
+              All amounts in today&apos;s dollars &mdash; automatically inflation-adjusted to the year they&apos;re spent.
+            </p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               <CurrencyInput
                 label="Grad School Help"
                 value={child.gradSchoolHelp}
                 onChange={(v) => updateChild(index, { gradSchoolHelp: v })}
-                helpText="One-time contribution"
+                helpText={`One-time at support start (child age ${child.supportStartAge})`}
               />
               <CurrencyInput
                 label="Rent Subsidy (Total)"
                 value={child.rentSubsidy}
                 onChange={(v) => updateChild(index, { rentSubsidy: v })}
-                helpText="Spread over support period"
+                helpText={`Spread evenly over ages ${child.supportStartAge}\u2013${child.supportEndAge}`}
               />
               <CurrencyInput
                 label="Car Help"
                 value={child.carHelp}
                 onChange={(v) => updateChild(index, { carHelp: v })}
-                helpText="Vehicle purchase/down payment"
+                helpText={`One-time at child age ${child.supportStartAge + 1}`}
               />
               <CurrencyInput
                 label="Wedding Help"
                 value={child.weddingHelp}
                 onChange={(v) => updateChild(index, { weddingHelp: v })}
+                helpText="One-time at child age 28"
               />
               <CurrencyInput
                 label="Down Payment Help"
                 value={child.downPaymentHelp}
                 onChange={(v) => updateChild(index, { downPaymentHelp: v })}
-                helpText="First home down payment gift"
+                helpText={`One-time at support end (child age ${child.supportEndAge})`}
               />
             </div>
 

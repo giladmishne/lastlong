@@ -105,7 +105,8 @@ export default function ExpensesTab() {
           </div>
         </div>
         <p className="text-sm text-gray-500 mb-4">
-          Excludes housing costs (mortgage, rent, property tax) &mdash; those are in the Housing tab.
+          All amounts in today&apos;s dollars &mdash; automatically inflation-adjusted each year in the projection.
+          Excludes housing costs (mortgage, rent, property tax), which are in the Housing tab.
         </p>
 
         <div className="border border-gray-200 rounded-lg overflow-hidden">

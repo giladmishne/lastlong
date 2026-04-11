@@ -52,10 +52,13 @@ export default function IncomeTab() {
     <div className="space-y-6">
       {/* Earned Income */}
       <div className="bg-white rounded-xl border border-gray-200 p-6">
-        <div className="flex items-center gap-2 mb-5">
+        <div className="flex items-center gap-2 mb-2">
           <DollarSign className="w-5 h-5 text-blue-600" />
           <h3 className="text-lg font-semibold text-gray-900">Earned Income</h3>
         </div>
+        <p className="text-sm text-gray-500 mb-4">
+          Enter today&apos;s salary &mdash; grows each year by the annual raise percentage you set.
+        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Your Income */}

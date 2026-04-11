@@ -116,10 +116,13 @@ function OneOffExpensesSection() {
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6">
-      <div className="flex items-center gap-2 mb-4">
+      <div className="flex items-center gap-2 mb-2">
         <Calendar className="w-5 h-5 text-blue-600" />
         <h3 className="text-lg font-semibold text-gray-900">One-Off Expenses</h3>
       </div>
+      <p className="text-sm text-gray-500 mb-4">
+        Enter amounts in today&apos;s dollars. If &ldquo;Inflation-adjusted&rdquo; is checked, the amount grows with inflation to the year it&apos;s spent.
+      </p>
 
       {/* Preset Buttons */}
       <div className="mb-4">
