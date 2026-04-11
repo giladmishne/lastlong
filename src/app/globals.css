@@ -36,3 +36,27 @@ input::placeholder,
 textarea::placeholder {
   color: #9ca3af;
 }
+
+/* Print styles — show only the results section */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #fire-results,
+  #fire-results * {
+    visibility: visible;
+  }
+  #fire-results {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  /* Hide export buttons and interactive elements in print */
+  #fire-results button {
+    display: none !important;
+  }
+  @page {
+    margin: 1cm;
+  }
+}

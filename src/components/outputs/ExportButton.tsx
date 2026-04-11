@@ -5,7 +5,7 @@ import {
   Download,
   FileSpreadsheet,
   Copy,
-  Share2,
+  Link2,
   Check,
   Loader2,
 } from 'lucide-react';
@@ -189,6 +189,7 @@ function ActionButton({
   loading,
   done,
   disabled,
+  title,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -196,11 +197,13 @@ function ActionButton({
   loading?: boolean;
   done?: boolean;
   disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       onClick={onClick}
       disabled={disabled || loading}
+      title={title}
       className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
     >
       {loading ? (
@@ -223,65 +226,14 @@ export default function ExportButton() {
   const result = usePlanStore((s) => s.result);
   const plan = usePlanStore((s) => s.plan);
 
-  const [pdfLoading, setPdfLoading] = useState(false);
   const [csvDone, setCsvDone] = useState(false);
   const [copyDone, setCopyDone] = useState(false);
   const [shareDone, setShareDone] = useState(false);
 
   // ── Export PDF ──────────────────────────────────────────────────────
-  const handleExportPDF = useCallback(async () => {
-    if (!result) return;
-    setPdfLoading(true);
-
-    try {
-      const [html2canvasModule, jsPDFModule] = await Promise.all([
-        import('html2canvas'),
-        import('jspdf'),
-      ]);
-      const html2canvas = html2canvasModule.default;
-      const { jsPDF } = jsPDFModule;
-
-      // Capture the results section
-      const el = document.getElementById('fire-results');
-      if (!el) {
-        console.error('Results container not found (#fire-results)');
-        setPdfLoading(false);
-        return;
-      }
-
-      const canvas = await html2canvas(el, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-      });
-
-      const imgData = canvas.toDataURL('image/png');
-      const imgWidth = 210; // A4 width in mm
-      const pageHeight = 297; // A4 height in mm
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight;
-
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight;
-      }
-
-      pdf.save('fire-plan.pdf');
-    } catch (err) {
-      console.error('PDF export failed:', err);
-    } finally {
-      setPdfLoading(false);
-    }
-  }, [result]);
+  const handleExportPDF = useCallback(() => {
+    window.print();
+  }, []);
 
   // ── Export CSV ──────────────────────────────────────────────────────
   const handleExportCSV = useCallback(() => {
@@ -367,10 +319,11 @@ export default function ExportButton() {
           disabled
         />
         <ActionButton
-          icon={<Share2 className="h-4 w-4" />}
-          label="Share Link"
+          icon={<Link2 className="h-4 w-4" />}
+          label="Copy Link"
           onClick={handleShareLink}
           done={shareDone}
+          title="Copies a URL that encodes all your current inputs"
         />
       </div>
     );
@@ -382,7 +335,6 @@ export default function ExportButton() {
         icon={<Download className="h-4 w-4" />}
         label="Export PDF"
         onClick={handleExportPDF}
-        loading={pdfLoading}
       />
       <ActionButton
         icon={<FileSpreadsheet className="h-4 w-4" />}
@@ -397,10 +349,11 @@ export default function ExportButton() {
         done={copyDone}
       />
       <ActionButton
-        icon={<Share2 className="h-4 w-4" />}
-        label="Share Link"
+        icon={<Link2 className="h-4 w-4" />}
+        label="Copy Link"
         onClick={handleShareLink}
         done={shareDone}
+        title="Copies a URL that encodes all your current inputs"
       />
     </div>
   );

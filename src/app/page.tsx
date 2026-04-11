@@ -17,6 +17,7 @@ import IncomeExpenseChart from '../components/outputs/IncomeExpenseChart';
 import TaxAnalysis from '../components/outputs/TaxAnalysis';
 import ScenarioComparison from '../components/outputs/ScenarioComparison';
 import ExportButton from '../components/outputs/ExportButton';
+import InputsSummary from '../components/outputs/InputsSummary';
 
 const INPUT_TABS = [
   { id: 'personal', label: 'Personal', icon: '👤' },
@@ -292,6 +293,10 @@ function ResultsView() {
         <div className="bg-white rounded-lg border border-gray-200 p-4">
           <ProjectionTable />
         </div>
+      </section>
+
+      <section>
+        <InputsSummary />
       </section>
     </div>
   );
