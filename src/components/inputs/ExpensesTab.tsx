@@ -2,9 +2,8 @@
 
 import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
-import { LOCATION_PRESETS } from '../../data/location-presets';
 import type { ExpenseCategory } from '../../engine/types';
-import { Receipt, MapPin, Plus, Trash2, Edit2, Check, X } from 'lucide-react';
+import { Receipt, Plus, Trash2, Edit2, Check, X } from 'lucide-react';
 
 function formatCurrency(value: number): string {
   return value.toLocaleString('en-US');
@@ -14,12 +13,40 @@ function parseCurrency(raw: string): number {
   return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
 }
 
+function formatCompact(n: number): string {
+  if (n >= 1000) return `$${Math.round(n / 1000)}k`;
+  return `$${n}`;
+}
+
+// Annual ranges: [LCOL, HCOL] for common expense categories
+const TYPICAL_RANGES: Record<string, [number, number]> = {
+  'Groceries & Household': [9000, 24000],
+  'Dining Out': [2400, 15000],
+  'Transportation': [6000, 18000],
+  'Healthcare': [6000, 20000],
+  'Utilities': [2400, 7200],
+  'Internet & Phone': [2400, 4800],
+  'Clothing': [1500, 8000],
+  'Entertainment & Streaming': [1200, 6000],
+  'Personal Care': [1200, 5000],
+  'Travel (Domestic)': [2000, 10000],
+  'Travel (International)': [3000, 20000],
+  'Gifts & Holidays': [1500, 6000],
+  'Charitable Giving': [500, 10000],
+  'Gym & Fitness': [600, 5000],
+  'Professional Fees': [300, 3000],
+  'Miscellaneous': [2000, 10000],
+  'Rent': [6000, 36000],
+  'Pet Care': [1000, 4000],
+  'Childcare': [6000, 30000],
+  'Education': [2000, 15000],
+  'Insurance (Non-Health)': [2000, 8000],
+};
+
 export default function ExpensesTab() {
   const expenses = usePlanStore((s) => s.plan.expenses);
   const updateExpenses = usePlanStore((s) => s.updateExpenses);
-  const applyLocationPreset = usePlanStore((s) => s.applyLocationPreset);
 
-  const [selectedPreset, setSelectedPreset] = useState<string>('');
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
   const [editAmount, setEditAmount] = useState('');
@@ -28,13 +55,6 @@ export default function ExpensesTab() {
   const [useOverride, setUseOverride] = useState(expenses.retirementSpendingOverride !== null);
 
   const totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
-
-  function handleApplyPreset() {
-    const preset = LOCATION_PRESETS.find((p) => p.name === selectedPreset);
-    if (preset) {
-      applyLocationPreset(preset);
-    }
-  }
 
   function updateCategory(idx: number, patch: Partial<ExpenseCategory>) {
     const updated = expenses.categories.map((c, i) => (i === idx ? { ...c, ...patch } : c));
@@ -76,47 +96,17 @@ export default function ExpensesTab() {
 
   return (
     <div className="space-y-6">
-      {/* Location Preset */}
-      <div className="bg-gray-50 rounded-xl p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <MapPin className="w-4 h-4 text-blue-600" />
-          <h3 className="text-sm font-semibold text-gray-700">Location Preset</h3>
-        </div>
-        <p className="text-xs text-gray-500 mb-3">
-          Applying a preset adjusts expenses, housing, and tax rates to match that area&apos;s cost of living.
-        </p>
-        <div className="flex items-center gap-3">
-          <select
-            value={selectedPreset}
-            onChange={(e) => setSelectedPreset(e.target.value)}
-            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white text-sm"
-          >
-            <option value="">Select a location...</option>
-            {LOCATION_PRESETS.map((preset) => (
-              <option key={preset.name} value={preset.name}>
-                {preset.name} ({preset.region})
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={handleApplyPreset}
-            disabled={!selectedPreset}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-sm font-medium"
-          >
-            Apply
-          </button>
-        </div>
-      </div>
-
       {/* Expense Categories */}
       <div className="bg-white rounded-xl border border-gray-200 p-6">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <Receipt className="w-5 h-5 text-blue-600" />
             <h3 className="text-lg font-semibold text-gray-900">Annual Expenses</h3>
           </div>
         </div>
+        <p className="text-sm text-gray-500 mb-4">
+          Excludes housing costs (mortgage, rent, property tax) &mdash; those are in the Housing tab.
+        </p>
 
         <div className="border border-gray-200 rounded-lg overflow-hidden">
           <table className="w-full text-sm">
@@ -125,6 +115,7 @@ export default function ExpensesTab() {
                 <th className="text-left px-4 py-2.5 font-medium text-gray-600">Category</th>
                 <th className="text-right px-4 py-2.5 font-medium text-gray-600 w-40">Annual</th>
                 <th className="text-right px-4 py-2.5 font-medium text-gray-600 w-32">Monthly</th>
+                <th className="text-center px-3 py-2.5 font-medium text-gray-400 w-32 text-xs">LCOL–HCOL range</th>
                 <th className="w-20" />
               </tr>
             </thead>
@@ -155,6 +146,11 @@ export default function ExpensesTab() {
                       <td className="px-4 py-2 text-right text-gray-400">
                         ${formatCurrency(Math.round(parseCurrency(editAmount) / 12))}
                       </td>
+                      <td className="px-3 py-2 text-center text-xs text-gray-400 font-mono">
+                        {TYPICAL_RANGES[editName]
+                          ? `${formatCompact(TYPICAL_RANGES[editName][0])}–${formatCompact(TYPICAL_RANGES[editName][1])}`
+                          : '—'}
+                      </td>
                       <td className="px-2 py-2 text-right">
                         <div className="flex gap-1 justify-end">
                           <button
@@ -182,6 +178,11 @@ export default function ExpensesTab() {
                       </td>
                       <td className="px-4 py-2 text-right font-mono text-gray-400">
                         ${formatCurrency(Math.round(cat.annual / 12))}
+                      </td>
+                      <td className="px-3 py-2 text-center text-xs text-gray-400 font-mono">
+                        {TYPICAL_RANGES[cat.name]
+                          ? `${formatCompact(TYPICAL_RANGES[cat.name][0])}–${formatCompact(TYPICAL_RANGES[cat.name][1])}`
+                          : '—'}
                       </td>
                       <td className="px-2 py-2 text-right">
                         <div className="flex gap-1 justify-end">
@@ -215,6 +216,7 @@ export default function ExpensesTab() {
                 <td className="px-4 py-3 text-right font-mono font-semibold text-gray-500">
                   ${formatCurrency(Math.round(totalAnnual / 12))}
                 </td>
+                <td />
                 <td />
               </tr>
             </tfoot>

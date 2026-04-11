@@ -35,7 +35,7 @@ export default function AssumptionsTab() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              Nominal Return Rate: {(assumptions.nominalReturnRate * 100).toFixed(1)}%
+              Nominal Return Rate: {parseFloat((assumptions.nominalReturnRate * 100).toFixed(2))}%
             </label>
             <input
               type="range"
@@ -76,7 +76,7 @@ export default function AssumptionsTab() {
             {assumptions.useConservativeReturns && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Conservative Rate: {(assumptions.conservativeReturnRate * 100).toFixed(1)}%
+                  Conservative Rate: {parseFloat((assumptions.conservativeReturnRate * 100).toFixed(2))}%
                 </label>
                 <input
                   type="range"
@@ -110,7 +110,7 @@ export default function AssumptionsTab() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              General Inflation: {(assumptions.inflationRate * 100).toFixed(1)}%
+              General Inflation: {parseFloat((assumptions.inflationRate * 100).toFixed(2))}%
             </label>
             <input
               type="range"
@@ -135,7 +135,7 @@ export default function AssumptionsTab() {
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              Healthcare Inflation: {(assumptions.healthcareInflationRate * 100).toFixed(1)}%
+              Healthcare Inflation: {parseFloat((assumptions.healthcareInflationRate * 100).toFixed(2))}%
             </label>
             <input
               type="range"
@@ -308,7 +308,7 @@ export default function AssumptionsTab() {
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Withdrawal Rate: {(assumptions.withdrawalRate * 100).toFixed(1)}%
+            Withdrawal Rate: {parseFloat((assumptions.withdrawalRate * 100).toFixed(2))}%
           </label>
           <input
             type="range"

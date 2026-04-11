@@ -196,6 +196,9 @@ export default function HousingTab() {
                     step={0.125}
                     value={parseFloat((housing.mortgageRate * 100).toFixed(3))}
                     onChange={(e) => {
+                      updateHousing({ mortgageRate: Number(e.target.value) / 100 });
+                    }}
+                    onBlur={(e) => {
                       const v = Math.max(0, Math.min(15, Number(e.target.value)));
                       updateHousing({ mortgageRate: v / 100 });
                     }}
@@ -212,7 +215,8 @@ export default function HousingTab() {
                   min={0}
                   max={40}
                   value={housing.mortgageYearsLeft}
-                  onChange={(e) => {
+                  onChange={(e) => updateHousing({ mortgageYearsLeft: Number(e.target.value) })}
+                  onBlur={(e) => {
                     const v = Math.max(0, Math.min(40, Number(e.target.value)));
                     updateHousing({ mortgageYearsLeft: v });
                   }}
@@ -237,6 +241,9 @@ export default function HousingTab() {
                     step={0.05}
                     value={parseFloat((housing.propertyTaxRate * 100).toFixed(2))}
                     onChange={(e) => {
+                      updateHousing({ propertyTaxRate: Number(e.target.value) / 100 });
+                    }}
+                    onBlur={(e) => {
                       const v = Math.max(0, Math.min(5, Number(e.target.value)));
                       updateHousing({ propertyTaxRate: v / 100 });
                     }}
@@ -310,7 +317,8 @@ export default function HousingTab() {
                     min={personal.age + 1}
                     max={100}
                     value={housing.downsizeAge}
-                    onChange={(e) => {
+                    onChange={(e) => updateHousing({ downsizeAge: Number(e.target.value) })}
+                    onBlur={(e) => {
                       const v = Math.max(personal.age + 1, Math.min(100, Number(e.target.value)));
                       updateHousing({ downsizeAge: v });
                     }}

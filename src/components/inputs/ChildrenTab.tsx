@@ -113,7 +113,8 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
             min={0}
             max={30}
             value={child.age}
-            onChange={(e) => {
+            onChange={(e) => updateChild(index, { age: Number(e.target.value) })}
+            onBlur={(e) => {
               const v = Math.max(0, Math.min(30, Number(e.target.value)));
               updateChild(index, { age: v });
             }}
@@ -230,7 +231,8 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
                   min={18}
                   max={30}
                   value={child.supportStartAge}
-                  onChange={(e) => {
+                  onChange={(e) => updateChild(index, { supportStartAge: Number(e.target.value) })}
+                  onBlur={(e) => {
                     const v = Math.max(18, Math.min(30, Number(e.target.value)));
                     updateChild(index, { supportStartAge: v });
                   }}
@@ -247,7 +249,8 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
                   min={child.supportStartAge + 1}
                   max={40}
                   value={child.supportEndAge}
-                  onChange={(e) => {
+                  onChange={(e) => updateChild(index, { supportEndAge: Number(e.target.value) })}
+                  onBlur={(e) => {
                     const v = Math.max(child.supportStartAge + 1, Math.min(40, Number(e.target.value)));
                     updateChild(index, { supportEndAge: v });
                   }}

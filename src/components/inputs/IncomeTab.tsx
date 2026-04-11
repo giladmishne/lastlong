@@ -84,6 +84,9 @@ export default function IncomeTab() {
                 step={0.5}
                 value={parseFloat((income.annualRaisePercent * 100).toFixed(1))}
                 onChange={(e) => {
+                  updateIncome({ annualRaisePercent: Number(e.target.value) / 100 });
+                }}
+                onBlur={(e) => {
                   const v = Math.max(0, Math.min(20, Number(e.target.value)));
                   updateIncome({ annualRaisePercent: v / 100 });
                 }}
@@ -124,6 +127,9 @@ export default function IncomeTab() {
                     step={0.5}
                     value={parseFloat((income.spouseAnnualRaisePercent * 100).toFixed(1))}
                     onChange={(e) => {
+                      updateIncome({ spouseAnnualRaisePercent: Number(e.target.value) / 100 });
+                    }}
+                    onBlur={(e) => {
                       const v = Math.max(0, Math.min(20, Number(e.target.value)));
                       updateIncome({ spouseAnnualRaisePercent: v / 100 });
                     }}
@@ -188,7 +194,8 @@ export default function IncomeTab() {
               min={personal.age + 1}
               max={100}
               value={changeAge}
-              onChange={(e) => {
+              onChange={(e) => setChangeAge(Number(e.target.value))}
+              onBlur={(e) => {
                 const v = Math.max(personal.age + 1, Math.min(100, Number(e.target.value)));
                 setChangeAge(v);
               }}
@@ -422,7 +429,8 @@ export default function IncomeTab() {
               min={personal.age}
               max={100}
               value={income.pensionStartAge}
-              onChange={(e) => {
+              onChange={(e) => updateIncome({ pensionStartAge: Number(e.target.value) })}
+              onBlur={(e) => {
                 const v = Math.max(personal.age, Math.min(100, Number(e.target.value)));
                 updateIncome({ pensionStartAge: v });
               }}

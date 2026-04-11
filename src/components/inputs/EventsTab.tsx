@@ -239,7 +239,8 @@ function OneOffExpensesSection() {
               min={personal.age}
               max={120}
               value={age}
-              onChange={(e) => {
+              onChange={(e) => setAge(Number(e.target.value))}
+              onBlur={(e) => {
                 const v = Math.max(personal.age, Math.min(120, Number(e.target.value)));
                 setAge(v);
               }}
@@ -265,7 +266,8 @@ function OneOffExpensesSection() {
                 min={age + 1}
                 max={120}
                 value={recurringEndAge}
-                onChange={(e) => {
+                onChange={(e) => setRecurringEndAge(Number(e.target.value))}
+                onBlur={(e) => {
                   const v = Math.max(age + 1, Math.min(120, Number(e.target.value)));
                   setRecurringEndAge(v);
                 }}
@@ -430,7 +432,8 @@ function InheritancesSection() {
               min={personal.age}
               max={120}
               value={expectedAge}
-              onChange={(e) => {
+              onChange={(e) => setExpectedAge(Number(e.target.value))}
+              onBlur={(e) => {
                 const v = Math.max(personal.age, Math.min(120, Number(e.target.value)));
                 setExpectedAge(v);
               }}
@@ -524,8 +527,14 @@ function StressEventsSection() {
   }
 
   function handleUpdateStartAge(id: string, raw: number) {
+    const existing = stressEvents.find((e) => e.id === id);
+    if (!existing) return;
+    removeStressEvent(id);
+    addStressEvent({ ...existing, startAge: raw });
+  }
+
+  function handleBlurStartAge(id: string, raw: number) {
     const age = Math.max(personal.age, Math.min(100, raw));
-    // We need to remove and re-add since there's no updateStressEvent
     const existing = stressEvents.find((e) => e.id === id);
     if (!existing) return;
     removeStressEvent(id);
@@ -654,6 +663,9 @@ function StressEventsSection() {
                     value={existing!.startAge}
                     onChange={(e) =>
                       handleUpdateStartAge(existing!.id, Number(e.target.value))
+                    }
+                    onBlur={(e) =>
+                      handleBlurStartAge(existing!.id, Number(e.target.value))
                     }
                     className="w-20 px-2 py-1 border border-gray-300 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none"
                   />
