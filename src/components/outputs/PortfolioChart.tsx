@@ -1,0 +1,356 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine,
+  ReferenceDot,
+} from 'recharts';
+import { TrendingUp, ArrowUpDown } from 'lucide-react';
+import { usePlanStore } from '../../store/plan-store';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function fmtUSD(value: number): string {
+  if (Math.abs(value) >= 1_000_000) {
+    return `$${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (Math.abs(value) >= 1_000) {
+    return `$${Math.round(value / 1_000)}k`;
+  }
+  return `$${Math.round(value)}`;
+}
+
+function fmtFull(value: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+type DollarMode = 'nominal' | 'real';
+
+// ---------------------------------------------------------------------------
+// Custom tooltip
+// ---------------------------------------------------------------------------
+
+function ChartTooltip({ active, payload, label }: {
+  active?: boolean;
+  payload?: Array<{ name: string; value: number; color: string }>;
+  label?: number;
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-lg">
+      <p className="mb-1.5 font-semibold text-gray-900">Age {label}</p>
+      {payload
+        .filter((p) => p.value != null)
+        .map((p, i) => (
+          <div key={i} className="flex items-center gap-2 text-xs">
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-sm"
+              style={{ backgroundColor: p.color }}
+            />
+            <span className="text-gray-600">{p.name}:</span>
+            <span className="font-medium text-gray-900">
+              {fmtFull(p.value)}
+            </span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function PortfolioChart() {
+  const result = usePlanStore((s) => s.result);
+  const [mode, setMode] = useState<DollarMode>('nominal');
+
+  const { chartData, eventMarkers, hasMonteCarlo } = useMemo(() => {
+    if (!result)
+      return { chartData: [], eventMarkers: [], hasMonteCarlo: false };
+
+    const mc = result.monteCarloResults;
+    const hasMC = !!mc && mc.percentilePortfolios.length > 0;
+
+    // Build a lookup from year -> MC percentiles
+    const mcByYear = new Map<
+      number,
+      { p10: number; p25: number; p50: number; p75: number; p90: number }
+    >();
+    if (hasMC) {
+      for (const row of mc!.percentilePortfolios) {
+        mcByYear.set(row.year, row);
+      }
+    }
+
+    const data = result.projections.map((yr) => {
+      const portfolio =
+        mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd;
+      const mcRow = mcByYear.get(yr.year);
+
+      return {
+        age: yr.age,
+        year: yr.year,
+        portfolio,
+        p10: mcRow?.p10 ?? undefined,
+        p25: mcRow?.p25 ?? undefined,
+        p50: mcRow?.p50 ?? undefined,
+        p75: mcRow?.p75 ?? undefined,
+        p90: mcRow?.p90 ?? undefined,
+      };
+    });
+
+    // Collect event markers from projections
+    const markers: { age: number; label: string; value: number }[] = [];
+    for (const yr of result.projections) {
+      for (const ev of yr.events) {
+        const val =
+          mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd;
+        markers.push({ age: yr.age, label: ev, value: val });
+      }
+    }
+    // Deduplicate by age (take first event per age)
+    const seen = new Set<number>();
+    const uniqueMarkers = markers.filter((m) => {
+      if (seen.has(m.age)) return false;
+      seen.add(m.age);
+      return true;
+    });
+
+    return {
+      chartData: data,
+      eventMarkers: uniqueMarkers.slice(0, 8), // limit markers for readability
+      hasMonteCarlo: hasMC,
+    };
+  }, [result, mode]);
+
+  // -- Empty state --
+  if (!result) {
+    return (
+      <div className="rounded-xl border border-gray-200 bg-white p-8 text-center">
+        <TrendingUp className="mx-auto mb-3 h-12 w-12 text-gray-300" />
+        <h2 className="text-lg font-semibold text-gray-700">
+          Portfolio Projection
+        </h2>
+        <p className="mt-1 text-sm text-gray-500">
+          Run a simulation to see your portfolio growth over time.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <section className="space-y-3">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-900">
+          Portfolio Projection
+        </h2>
+        <button
+          onClick={() => setMode((m) => (m === 'nominal' ? 'real' : 'nominal'))}
+          className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
+        >
+          <ArrowUpDown className="h-3.5 w-3.5" />
+          {mode === 'nominal' ? 'Nominal $' : "Real $ (today's)"}
+        </button>
+      </div>
+
+      {/* Chart */}
+      <div className="rounded-xl border border-gray-200 bg-white p-4">
+        <ResponsiveContainer width="100%" height={420}>
+          <AreaChart
+            data={chartData}
+            margin={{ top: 10, right: 20, left: 10, bottom: 10 }}
+          >
+            <defs>
+              <linearGradient id="portfolioGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.02} />
+              </linearGradient>
+              <linearGradient id="p90Grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#10b981" stopOpacity={0.1} />
+                <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+              </linearGradient>
+              <linearGradient id="p75Grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#10b981" stopOpacity={0.15} />
+                <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+              </linearGradient>
+              <linearGradient id="p25Grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.15} />
+                <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.05} />
+              </linearGradient>
+              <linearGradient id="p10Grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.1} />
+                <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+
+            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+
+            <XAxis
+              dataKey="age"
+              tick={{ fontSize: 11, fill: '#6b7280' }}
+              label={{
+                value: 'Age',
+                position: 'insideBottom',
+                offset: -5,
+                style: { fontSize: 12, fill: '#9ca3af' },
+              }}
+            />
+            <YAxis
+              tickFormatter={fmtUSD}
+              tick={{ fontSize: 11, fill: '#6b7280' }}
+              width={70}
+            />
+
+            <Tooltip
+              content={
+                <ChartTooltip />
+              }
+            />
+
+            {/* Monte Carlo percentile bands */}
+            {hasMonteCarlo && (
+              <>
+                <Area
+                  type="monotone"
+                  dataKey="p90"
+                  name="90th %ile"
+                  stroke="none"
+                  fill="url(#p90Grad)"
+                  fillOpacity={1}
+                  dot={false}
+                  activeDot={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="p75"
+                  name="75th %ile"
+                  stroke="none"
+                  fill="url(#p75Grad)"
+                  fillOpacity={1}
+                  dot={false}
+                  activeDot={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="p50"
+                  name="Median"
+                  stroke="#10b981"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  fill="none"
+                  dot={false}
+                  activeDot={{ r: 3 }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="p25"
+                  name="25th %ile"
+                  stroke="none"
+                  fill="url(#p25Grad)"
+                  fillOpacity={1}
+                  dot={false}
+                  activeDot={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="p10"
+                  name="10th %ile"
+                  stroke="none"
+                  fill="url(#p10Grad)"
+                  fillOpacity={1}
+                  dot={false}
+                  activeDot={false}
+                />
+              </>
+            )}
+
+            {/* Main deterministic line */}
+            <Area
+              type="monotone"
+              dataKey="portfolio"
+              name="Portfolio"
+              stroke="#3b82f6"
+              strokeWidth={2.5}
+              fill="url(#portfolioGrad)"
+              fillOpacity={1}
+              dot={false}
+              activeDot={{ r: 4, fill: '#3b82f6' }}
+            />
+
+            {/* Retirement age reference line */}
+            {result.fireAge && (
+              <ReferenceLine
+                x={result.fireAge}
+                stroke="#6366f1"
+                strokeDasharray="6 3"
+                label={{
+                  value: `FI @ ${result.fireAge}`,
+                  position: 'top',
+                  style: { fontSize: 10, fill: '#6366f1' },
+                }}
+              />
+            )}
+
+            {/* Event markers */}
+            {eventMarkers.map((m, i) => (
+              <ReferenceDot
+                key={i}
+                x={m.age}
+                y={m.value}
+                r={4}
+                fill="#f59e0b"
+                stroke="#fff"
+                strokeWidth={2}
+              />
+            ))}
+          </AreaChart>
+        </ResponsiveContainer>
+
+        {/* Legend for Monte Carlo */}
+        {hasMonteCarlo && (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-gray-100 pt-3 text-xs text-gray-500">
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-0.5 w-4 bg-blue-500" />
+              Deterministic
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-0.5 w-4 border-b border-dashed border-emerald-500" />
+              Median (MC)
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-4 rounded-sm bg-emerald-100" />
+              75th-90th %ile
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-4 rounded-sm bg-amber-100" />
+              25th %ile
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-4 rounded-sm bg-red-100" />
+              10th %ile
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
+              Life Events
+            </span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
