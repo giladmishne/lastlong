@@ -2,21 +2,22 @@
 // Healthcare Cost Estimation Engine
 // Pre-Medicare (ACA) and Medicare costs with IRMAA
 // Pure computation - no external API calls
+//
+// IRMAA tables and the Federal Poverty Level come from src/data/tax-brackets.ts
+// — the single source of truth. Income-tier lookups (IRMAA tiers, FPL) are
+// indexed to general inflation: nominal income is deflated by the cumulative
+// price level and applied against the 2025 tables. Premiums and out-of-pocket
+// costs grow with healthcare inflation, EXCEPT the ACA income-capped premium,
+// which is a percentage of nominal income and therefore tracks general
+// inflation.
 // ============================================================================
 
-// Types are used only by consumers importing these functions
-
-// ---------------------------------------------------------------------------
-// Federal Poverty Level (2025, Continental US)
-// Used for ACA subsidy calculation
-// ---------------------------------------------------------------------------
-
-const FPL_BASE = 15650; // 1-person household
-const FPL_PER_ADDITIONAL = 5530; // per additional person
-
-export function getFederalPovertyLevel(householdSize: number): number {
-  return FPL_BASE + Math.max(householdSize - 1, 0) * FPL_PER_ADDITIONAL;
-}
+import {
+  getFederalPovertyLevel,
+  IRMAA_BRACKETS_SINGLE,
+  IRMAA_BRACKETS_MARRIED,
+} from '@/data/tax-brackets';
+import type { FilingStatus } from '@/data/tax-brackets';
 
 // ---------------------------------------------------------------------------
 // ACA (Pre-Medicare) Costs
@@ -66,18 +67,32 @@ const PREMIUM_CAP_BRACKETS: PremiumCapBracket[] = [
   { minFPLPercent: 400, maxFPLPercent: Infinity, premiumCapPercent: 0.085 },
 ];
 
-function getACASubsidizedPremium(
-  annualIncome: number,
+/**
+ * Household ACA premium after the subsidy. Married households get ONE
+ * subsidy: the summed benchmark premiums of all pre-65 adults are compared
+ * against a single household income cap.
+ *
+ * @param benchmarkAnnual - summed household benchmark premiums, 2025 dollars
+ * @param nominalIncome - household income in nominal (future) dollars
+ * @param realIncome - household income deflated to today's dollars
+ */
+function getACAHouseholdPremium(
+  benchmarkAnnual: number,
+  nominalIncome: number,
+  realIncome: number,
   householdSize: number,
-  baseAnnualPremium: number,
+  healthcarePriceLevel: number,
 ): number {
   const fpl = getFederalPovertyLevel(householdSize);
-  const fplPercent = (annualIncome / fpl) * 100;
+  const fplPercent = (realIncome / fpl) * 100;
+
+  // Unsubsidized benchmark premium grows with healthcare inflation
+  const benchmarkNominal = benchmarkAnnual * healthcarePriceLevel;
 
   // Below 100% FPL: no ACA subsidy (Medicaid eligible in expansion states)
   if (fplPercent < 100) {
     // Assume Medicaid covers most costs
-    return baseAnnualPremium * 0.1; // minimal cost
+    return benchmarkNominal * 0.1; // minimal cost
   }
 
   // Find applicable premium cap
@@ -89,13 +104,10 @@ function getACASubsidizedPremium(
     }
   }
 
-  const maxContribution = annualIncome * premiumCapPercent;
-
-  // Subsidy = benchmark premium - max contribution (cannot be negative)
-  const subsidy = Math.max(baseAnnualPremium - maxContribution, 0);
-
-  // Actual premium = base - subsidy
-  return Math.max(baseAnnualPremium - subsidy, 0);
+  // The subsidy caps the premium at a % of NOMINAL income, so a capped
+  // premium tracks general inflation (via income), not healthcare inflation.
+  const maxContribution = nominalIncome * premiumCapPercent;
+  return Math.min(benchmarkNominal, maxContribution);
 }
 
 // ---------------------------------------------------------------------------
@@ -133,97 +145,42 @@ const MEDIGAP_AVERAGE = 180.0; // monthly
 // Based on MAGI from 2 years prior
 // ---------------------------------------------------------------------------
 
-interface IRMAABracket {
-  singleMin: number;
-  singleMax: number;
-  marriedMin: number;
-  marriedMax: number;
-  partBSurcharge: number; // monthly
-  partDSurcharge: number; // monthly
-}
-
-const IRMAA_BRACKETS: IRMAABracket[] = [
-  {
-    singleMin: 0,
-    singleMax: 106000,
-    marriedMin: 0,
-    marriedMax: 212000,
-    partBSurcharge: 0,
-    partDSurcharge: 0,
-  },
-  {
-    singleMin: 106000,
-    singleMax: 133000,
-    marriedMin: 212000,
-    marriedMax: 266000,
-    partBSurcharge: 74.0,
-    partDSurcharge: 13.7,
-  },
-  {
-    singleMin: 133000,
-    singleMax: 167000,
-    marriedMin: 266000,
-    marriedMax: 334000,
-    partBSurcharge: 185.0,
-    partDSurcharge: 35.3,
-  },
-  {
-    singleMin: 167000,
-    singleMax: 200000,
-    marriedMin: 334000,
-    marriedMax: 400000,
-    partBSurcharge: 295.9,
-    partDSurcharge: 57.0,
-  },
-  {
-    singleMin: 200000,
-    singleMax: 500000,
-    marriedMin: 400000,
-    marriedMax: 750000,
-    partBSurcharge: 406.9,
-    partDSurcharge: 78.6,
-  },
-  {
-    singleMin: 500000,
-    singleMax: Infinity,
-    marriedMin: 750000,
-    marriedMax: Infinity,
-    partBSurcharge: 443.9,
-    partDSurcharge: 85.8,
-  },
-];
-
 function getIRMAASurcharge(
-  annualIncome: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
+  realIncome: number,
+  filingStatus: FilingStatus,
 ): { partBMonthly: number; partDMonthly: number } {
-  const isMarried = filingStatus === 'married';
+  // IRMAA income tiers are inflation-indexed, so lookup uses income deflated
+  // to today's dollars against the 2025 tables.
+  const brackets =
+    filingStatus === 'married' ? IRMAA_BRACKETS_MARRIED : IRMAA_BRACKETS_SINGLE;
 
-  for (const bracket of IRMAA_BRACKETS) {
-    const min = isMarried ? bracket.marriedMin : bracket.singleMin;
-    const max = isMarried ? bracket.marriedMax : bracket.singleMax;
-
-    if (annualIncome >= min && annualIncome < max) {
+  for (const bracket of brackets) {
+    if (realIncome >= bracket.magiMin && realIncome < bracket.magiMax) {
       return {
-        partBMonthly: bracket.partBSurcharge,
-        partDMonthly: bracket.partDSurcharge,
+        partBMonthly: bracket.partBMonthly,
+        partDMonthly: bracket.partDMonthly,
       };
     }
   }
 
-  // Above all brackets
-  const lastBracket = IRMAA_BRACKETS[IRMAA_BRACKETS.length - 1];
+  // Unreachable (top bracket is open-ended), but keeps the lookup total
+  const lastBracket = brackets[brackets.length - 1];
   return {
-    partBMonthly: lastBracket.partBSurcharge,
-    partDMonthly: lastBracket.partDSurcharge,
+    partBMonthly: lastBracket.partBMonthly,
+    partDMonthly: lastBracket.partDMonthly,
   };
 }
 
+// Per-person Medicare cost. Each beneficiary pays their own premiums and
+// IRMAA surcharge (based on household MAGI). Premium dollars — including the
+// IRMAA surcharge amounts, which track the Part B premium — grow with
+// healthcare inflation.
 function getMedicareCost(
-  annualIncome: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
+  realIncome: number,
+  filingStatus: FilingStatus,
+  healthcarePriceLevel: number,
 ): number {
-  const irmaa = getIRMAASurcharge(annualIncome, filingStatus);
+  const irmaa = getIRMAASurcharge(realIncome, filingStatus);
 
   const monthlyTotal =
     MEDICARE_PART_B_STANDARD +
@@ -235,101 +192,51 @@ function getMedicareCost(
   // Add annual OOP estimate for Medicare age
   const annualOOP = 3000;
 
-  return monthlyTotal * 12 + annualOOP;
+  return (monthlyTotal * 12 + annualOOP) * healthcarePriceLevel;
 }
 
 // ---------------------------------------------------------------------------
-// Main Healthcare Cost Function
-// ---------------------------------------------------------------------------
-
-export function annualHealthcareCost(
-  age: number,
-  annualIncome: number,
-  householdSize: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
-): number {
-  if (age >= 65) {
-    // Medicare
-    return getMedicareCost(annualIncome, filingStatus);
-  }
-
-  // Pre-Medicare (ACA)
-  const baseMonthlyPremium = getBaseMonthlyPremium(age);
-  const baseAnnualPremium = baseMonthlyPremium * 12;
-
-  const subsidizedPremium = getACASubsidizedPremium(
-    annualIncome,
-    householdSize,
-    baseAnnualPremium,
-  );
-
-  const oop = getAnnualOOP(age);
-
-  return subsidizedPremium + oop;
-}
-
-// ---------------------------------------------------------------------------
-// Healthcare Cost with Inflation
+// Main Healthcare Cost Function (household-level, for a future year)
 //
-// Projects healthcare cost for a future year by applying healthcare-specific
-// inflation rate from a base year.
+// Covers the primary person and spouse (if any): Medicare for those 65+,
+// ACA + out-of-pocket for those under 65. A married household computes ONE
+// ACA premium subsidy against a single household income cap.
 // ---------------------------------------------------------------------------
 
 export function projectedHealthcareCost(
   age: number,
+  spouseAge: number | null,
   annualIncome: number,
   householdSize: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
-  yearsFromNow: number,
-  healthcareInflationRate: number = 0.055,
+  filingStatus: FilingStatus,
+  healthcarePriceLevel: number,
+  priceLevel: number,
 ): number {
-  const baseCost = annualHealthcareCost(age, annualIncome, householdSize, filingStatus);
-  return baseCost * Math.pow(1 + healthcareInflationRate, yearsFromNow);
-}
+  // Deflate nominal income to today's dollars for indexed tier lookups
+  const realIncome = annualIncome / priceLevel;
 
-// ---------------------------------------------------------------------------
-// Couple Healthcare Cost
-//
-// For married couples, both may need coverage. If one spouse is 65+
-// and the other isn't, they have different coverage types.
-// ---------------------------------------------------------------------------
-
-export function coupleHealthcareCost(
-  age1: number,
-  age2: number,
-  annualIncome: number,
-  householdSize: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
-): number {
-  const cost1 = annualHealthcareCost(age1, annualIncome, householdSize, filingStatus);
-  const cost2 = annualHealthcareCost(age2, annualIncome, householdSize, filingStatus);
-  return cost1 + cost2;
-}
-
-// ---------------------------------------------------------------------------
-// Estimate lifetime healthcare costs
-// Useful for planning purposes
-// ---------------------------------------------------------------------------
-
-export function estimateLifetimeHealthcareCosts(
-  currentAge: number,
-  lifeExpectancy: number,
-  currentIncome: number,
-  householdSize: number,
-  filingStatus: 'single' | 'married' | 'headOfHousehold',
-  healthcareInflationRate: number = 0.055,
-): number {
   let total = 0;
-  for (let age = currentAge; age <= lifeExpectancy; age++) {
-    const yearsFromNow = age - currentAge;
-    total += projectedHealthcareCost(
-      age,
-      currentIncome,
+  let acaBenchmarkAnnual = 0; // household pool of benchmark premiums (2025 dollars)
+
+  const adultAges = spouseAge != null ? [age, spouseAge] : [age];
+  for (const adultAge of adultAges) {
+    if (adultAge >= 65) {
+      total += getMedicareCost(realIncome, filingStatus, healthcarePriceLevel);
+    } else {
+      acaBenchmarkAnnual += getBaseMonthlyPremium(adultAge) * 12;
+      total += getAnnualOOP(adultAge) * healthcarePriceLevel;
+    }
+  }
+
+  if (acaBenchmarkAnnual > 0) {
+    total += getACAHouseholdPremium(
+      acaBenchmarkAnnual,
+      annualIncome,
+      realIncome,
       householdSize,
-      filingStatus,
-      yearsFromNow,
-      healthcareInflationRate,
+      healthcarePriceLevel,
     );
   }
+
   return total;
 }

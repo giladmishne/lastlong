@@ -3,6 +3,8 @@
 // Pure computation - no external API calls
 // ============================================================================
 
+import { SS_WAGE_BASE_2025 } from '@/data/tax-brackets';
+
 // ---------------------------------------------------------------------------
 // 2025 PIA Bend Points
 // ---------------------------------------------------------------------------
@@ -16,9 +18,6 @@ const BEND_POINT_2 = 7391; // 32% of $1,226 - $7,391
 const RATE_1 = 0.90; // first bend point
 const RATE_2 = 0.32; // between bend points
 const RATE_3 = 0.15; // above second bend point
-
-// Maximum taxable earnings for SS (2025)
-const SS_MAX_TAXABLE = 176100;
 
 // ---------------------------------------------------------------------------
 // Full Retirement Age (FRA)
@@ -86,8 +85,8 @@ export function getAgeAdjustmentFactor(claimingAge: number, birthYear: number): 
 // ---------------------------------------------------------------------------
 
 export function calculatePIA(averageAnnualEarnings: number): number {
-  // Cap at SS max taxable for the purpose of benefit calculation
-  const cappedEarnings = Math.min(averageAnnualEarnings, SS_MAX_TAXABLE);
+  // Cap at the SS taxable wage base for the purpose of benefit calculation
+  const cappedEarnings = Math.min(averageAnnualEarnings, SS_WAGE_BASE_2025);
   const aime = cappedEarnings / 12;
 
   let pia = 0;
@@ -119,10 +118,13 @@ export function estimateSSBenefit(
   claimingAge: number,
   birthYear: number = 1960,
 ): number {
-  if (claimingAge < 62 || averageAnnualEarnings <= 0) return 0;
+  if (averageAnnualEarnings <= 0) return 0;
+
+  // SS cannot be claimed before 62: clamp instead of silently paying $0
+  const effectiveClaimingAge = Math.max(claimingAge, 62);
 
   const pia = calculatePIA(averageAnnualEarnings);
-  const adjustmentFactor = getAgeAdjustmentFactor(claimingAge, birthYear);
+  const adjustmentFactor = getAgeAdjustmentFactor(effectiveClaimingAge, birthYear);
 
   // Monthly benefit adjusted for claiming age
   const monthlyBenefit = pia * adjustmentFactor;
@@ -143,9 +145,12 @@ export function adjustSSBenefitForAge(
   claimingAge: number,
   birthYear: number = 1960,
 ): number {
-  if (claimingAge < 62 || monthlyBenefitAtFRA <= 0) return 0;
+  if (monthlyBenefitAtFRA <= 0) return 0;
 
-  const adjustmentFactor = getAgeAdjustmentFactor(claimingAge, birthYear);
+  // SS cannot be claimed before 62: clamp instead of silently paying $0
+  const effectiveClaimingAge = Math.max(claimingAge, 62);
+
+  const adjustmentFactor = getAgeAdjustmentFactor(effectiveClaimingAge, birthYear);
   const adjustedMonthly = monthlyBenefitAtFRA * adjustmentFactor;
 
   return Math.round(adjustedMonthly * 12 * 100) / 100;
@@ -165,115 +170,3 @@ export function applyCOLA(
   return annualBenefit * Math.pow(1 + colaRate, yearsFromNow);
 }
 
-// ---------------------------------------------------------------------------
-// Breakeven Analysis
-//
-// Calculate the age at which total cumulative benefits from a later claiming
-// age exceed those from an earlier claiming age.
-// ---------------------------------------------------------------------------
-
-export interface BreakevenResult {
-  age62vs67: number;
-  age62vs70: number;
-  age67vs70: number;
-}
-
-export function calculateBreakeven(
-  averageAnnualEarnings: number,
-  birthYear: number = 1960,
-  colaRate: number = 0.02,
-): BreakevenResult {
-  const benefit62 = estimateSSBenefit(averageAnnualEarnings, 62, birthYear);
-  const benefit67 = estimateSSBenefit(averageAnnualEarnings, 67, birthYear);
-  const benefit70 = estimateSSBenefit(averageAnnualEarnings, 70, birthYear);
-
-  return {
-    age62vs67: findBreakevenAge(benefit62, 62, benefit67, 67, colaRate),
-    age62vs70: findBreakevenAge(benefit62, 62, benefit70, 70, colaRate),
-    age67vs70: findBreakevenAge(benefit67, 67, benefit70, 70, colaRate),
-  };
-}
-
-function findBreakevenAge(
-  earlyBenefit: number,
-  earlyAge: number,
-  lateBenefit: number,
-  lateAge: number,
-  colaRate: number,
-): number {
-  let earlyCumulative = 0;
-  let lateCumulative = 0;
-
-  // Simulate year by year from earlyAge to age 100
-  for (let age = earlyAge; age <= 100; age++) {
-    const yearsFromEarlyStart = age - earlyAge;
-    const yearsFromLateStart = age - lateAge;
-
-    // Accumulate early benefits (starts at earlyAge)
-    if (age >= earlyAge) {
-      earlyCumulative += earlyBenefit * Math.pow(1 + colaRate, yearsFromEarlyStart);
-    }
-
-    // Accumulate late benefits (starts at lateAge)
-    if (age >= lateAge) {
-      lateCumulative += lateBenefit * Math.pow(1 + colaRate, Math.max(yearsFromLateStart, 0));
-    }
-
-    // Check if late has overtaken early
-    if (lateCumulative > earlyCumulative && age > lateAge) {
-      return age;
-    }
-  }
-
-  // If they never cross by 100, return 100
-  return 100;
-}
-
-// ---------------------------------------------------------------------------
-// Maximum SS Benefit (2025, at age 70)
-// For reference and validation
-// ---------------------------------------------------------------------------
-
-export const MAX_SS_MONTHLY_2025 = 5108; // approximate max at age 70
-
-// ---------------------------------------------------------------------------
-// Spousal Benefit Calculation
-//
-// Spouse gets the higher of:
-// 1. Their own benefit
-// 2. 50% of the higher-earning spouse's PIA (if claimed at FRA or later)
-// ---------------------------------------------------------------------------
-
-export function calculateSpousalBenefit(
-  spouseOwnBenefit: number,
-  higherEarnerPIA: number,
-  spouseClaimingAge: number,
-  birthYear: number = 1960,
-): number {
-  const spousalMaxMonthly = higherEarnerPIA / 12 * 0.5;
-  const ownMonthly = spouseOwnBenefit / 12;
-
-  // If own benefit exceeds 50% of spouse PIA, they get own benefit
-  if (ownMonthly >= spousalMaxMonthly) {
-    return spouseOwnBenefit;
-  }
-
-  // Spousal benefit is reduced for early claiming (before FRA)
-  const fra = getFullRetirementAge(birthYear);
-  const monthsEarly = Math.max(0, Math.round((fra - spouseClaimingAge) * 12));
-
-  let reduction = 0;
-  if (monthsEarly > 0) {
-    // First 36 months: 25/36 of 1% per month
-    const first36 = Math.min(monthsEarly, 36);
-    reduction += first36 * (25 / 36 / 100);
-    // Additional months: 5/12 of 1% per month
-    const beyond36 = Math.max(monthsEarly - 36, 0);
-    reduction += beyond36 * (5 / 12 / 100);
-  }
-
-  const adjustedSpousalMonthly = spousalMaxMonthly * (1 - reduction);
-  const effectiveMonthly = Math.max(ownMonthly, adjustedSpousalMonthly);
-
-  return Math.round(effectiveMonthly * 12 * 100) / 100;
-}

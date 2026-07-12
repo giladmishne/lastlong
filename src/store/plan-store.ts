@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import type {
   FirePlan,
   SimulationResult,
-  LocationPreset,
   PersonalInfo,
   IncomeInfo,
   Assets,
@@ -14,7 +13,80 @@ import type {
   Inheritance,
   StressEvent,
 } from '../engine/types';
+import { DEFAULT_EXPENSE_CATEGORIES } from '../engine/types';
+import type { LocationTierPreset } from '../data/location-presets';
 import { createDefaultPlan } from './defaults';
+
+/** Generate a unique id for list items (children, events, expenses). */
+export function generateId(): string {
+  return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+}
+
+/** Compute monthly P&I payment from balance, annual rate, and years remaining. */
+function computeMonthlyPayment(balance: number, annualRate: number, years: number): number {
+  if (balance <= 0 || years <= 0) return 0;
+  if (annualRate <= 0) return Math.round(balance / (years * 12));
+  const r = annualRate / 12;
+  const n = years * 12;
+  return Math.round((balance * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
+}
+
+/** Merge a parsed plan section over its defaults, ignoring non-object values. */
+function mergeSection<T extends object>(defaults: T, parsed: unknown): T {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return defaults;
+  }
+  return { ...defaults, ...(parsed as Partial<T>) };
+}
+
+/**
+ * Build a complete FirePlan from possibly-partial or older-schema parsed
+ * JSON (e.g. old share URLs): each section is merged over the defaults so
+ * missing fields get default values, arrays are taken whole from the parsed
+ * plan when present, and normalization fills ids / recomputes derived fields.
+ */
+function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
+  const defaults = createDefaultPlan();
+
+  const housing = mergeSection(defaults.housing, parsed.housing);
+  // monthlyMortgagePayment is derived; recompute rather than trusting the JSON
+  housing.monthlyMortgagePayment = computeMonthlyPayment(
+    housing.mortgageBalance,
+    housing.mortgageRate,
+    housing.mortgageYearsLeft,
+  );
+
+  const expenses = mergeSection(defaults.expenses, parsed.expenses);
+  expenses.totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
+
+  const assumptions = mergeSection(defaults.assumptions, parsed.assumptions);
+  // Older plans could carry removed simulationMethod variants ('historical'/'both')
+  if (assumptions.simulationMethod !== 'fixed' && assumptions.simulationMethod !== 'monteCarlo') {
+    assumptions.simulationMethod = 'monteCarlo';
+  }
+
+  return {
+    personal: mergeSection(defaults.personal, parsed.personal),
+    // Plans saved before ids existed get ids assigned on import
+    children: Array.isArray(parsed.children)
+      ? parsed.children.map((c) => ({ ...c, id: c.id || generateId() }))
+      : defaults.children,
+    income: mergeSection(defaults.income, parsed.income),
+    assets: mergeSection(defaults.assets, parsed.assets),
+    expenses,
+    housing,
+    oneOffExpenses: Array.isArray(parsed.oneOffExpenses)
+      ? parsed.oneOffExpenses
+      : defaults.oneOffExpenses,
+    inheritances: Array.isArray(parsed.inheritances)
+      ? parsed.inheritances
+      : defaults.inheritances,
+    stressEvents: Array.isArray(parsed.stressEvents)
+      ? parsed.stressEvents.map((e) => ({ ...e, id: e.id || generateId() }))
+      : defaults.stressEvents,
+    assumptions,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Store shape
@@ -35,6 +107,9 @@ interface PlanState {
 
   /** True after a successful calculation (controls result panel visibility). */
   showResults: boolean;
+
+  /** Error message from the last calculate() run – null when it succeeded. */
+  calcError: string | null;
 }
 
 interface PlanActions {
@@ -47,7 +122,7 @@ interface PlanActions {
   updateAssumptions: (patch: Partial<Assumptions>) => void;
 
   // ── Children ───────────────────────────────────────────────────────────
-  addChild: (child: Child) => void;
+  addChild: (child: Omit<Child, 'id'>) => void;
   removeChild: (index: number) => void;
   updateChild: (index: number, patch: Partial<Child>) => void;
 
@@ -60,19 +135,19 @@ interface PlanActions {
   removeInheritance: (id: string) => void;
 
   // ── Stress events ──────────────────────────────────────────────────────
-  addStressEvent: (event: StressEvent) => void;
+  addStressEvent: (event: Omit<StressEvent, 'id'>) => void;
   removeStressEvent: (id: string) => void;
   toggleStressEvent: (id: string) => void;
+  updateStressEvent: (id: string, patch: Partial<StressEvent>) => void;
 
   // ── Location preset ────────────────────────────────────────────────────
-  applyLocationPreset: (preset: LocationPreset) => void;
+  applyLocationPreset: (preset: LocationTierPreset) => void;
 
   // ── Calculation ────────────────────────────────────────────────────────
   calculate: () => Promise<void>;
 
   // ── Plan lifecycle ─────────────────────────────────────────────────────
   resetPlan: () => void;
-  exportPlanAsJSON: () => string;
   importPlanFromJSON: (json: string) => void;
 
   // ── UI helpers ─────────────────────────────────────────────────────────
@@ -93,6 +168,7 @@ function initialState(): PlanState {
     activeTab: 'personal',
     isCalculating: false,
     showResults: false,
+    calcError: null,
   };
 }
 
@@ -126,9 +202,16 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
     })),
 
   updateHousing: (patch) =>
-    set((s) => ({
-      plan: { ...s.plan, housing: { ...s.plan.housing, ...patch } },
-    })),
+    set((s) => {
+      const housing = { ...s.plan.housing, ...patch };
+      // monthlyMortgagePayment is derived from the mortgage inputs
+      housing.monthlyMortgagePayment = computeMonthlyPayment(
+        housing.mortgageBalance,
+        housing.mortgageRate,
+        housing.mortgageYearsLeft,
+      );
+      return { plan: { ...s.plan, housing } };
+    }),
 
   updateAssumptions: (patch) =>
     set((s) => ({
@@ -139,7 +222,10 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
 
   addChild: (child) =>
     set((s) => ({
-      plan: { ...s.plan, children: [...s.plan.children, child] },
+      plan: {
+        ...s.plan,
+        children: [...s.plan.children, { ...child, id: generateId() }],
+      },
     })),
 
   removeChild: (index) =>
@@ -202,7 +288,7 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
     set((s) => ({
       plan: {
         ...s.plan,
-        stressEvents: [...s.plan.stressEvents, event],
+        stressEvents: [...s.plan.stressEvents, { ...event, id: generateId() }],
       },
     })),
 
@@ -224,28 +310,20 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
       },
     })),
 
+  updateStressEvent: (id, patch) =>
+    set((s) => ({
+      plan: {
+        ...s.plan,
+        stressEvents: s.plan.stressEvents.map((e) =>
+          e.id === id ? { ...e, ...patch } : e,
+        ),
+      },
+    })),
+
   // ── Location preset ──────────────────────────────────────────────────────
 
   applyLocationPreset: (preset) =>
     set((s) => {
-      // Map preset names to US state names for tax/residence purposes.
-      const PRESET_TO_STATE: Record<string, string> = {
-        'Bay Area (SF/Berkeley/Oakland)': 'California',
-        'New York City Metro': 'New York',
-        'Seattle Metro': 'Washington',
-        'Los Angeles Metro': 'California',
-        'Boston Metro': 'Massachusetts',
-        'Austin, TX': 'Texas',
-        'Denver, CO': 'Colorado',
-        'Portland, OR': 'Oregon',
-        'Nashville, TN': 'Tennessee',
-        'Midwest Average': 'Illinois',
-        'Southeast Average': 'Georgia',
-      };
-
-      const stateName =
-        PRESET_TO_STATE[preset.name] ?? s.plan.personal.stateOfResidence;
-
       // Category names that should receive the food multiplier.
       const FOOD_CATEGORIES = new Set([
         'Groceries & Household',
@@ -255,12 +333,19 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
       // Category name that should receive the transport multiplier.
       const TRANSPORT_CATEGORIES = new Set(['Transportation']);
 
+      // Multipliers apply to the DEFAULT baselines (not current values) so
+      // re-applying or switching presets never compounds the adjustment.
+      const baselines = new Map(
+        DEFAULT_EXPENSE_CATEGORIES.map((c) => [c.name, c.annual]),
+      );
+
       const adjustedCategories = s.plan.expenses.categories.map((cat) => {
-        if (FOOD_CATEGORIES.has(cat.name)) {
-          return { ...cat, annual: Math.round(cat.annual * preset.foodMultiplier) };
+        const base = baselines.get(cat.name);
+        if (base !== undefined && FOOD_CATEGORIES.has(cat.name)) {
+          return { ...cat, annual: Math.round(base * preset.foodMultiplier) };
         }
-        if (TRANSPORT_CATEGORIES.has(cat.name)) {
-          return { ...cat, annual: Math.round(cat.annual * preset.transportMultiplier) };
+        if (base !== undefined && TRANSPORT_CATEGORIES.has(cat.name)) {
+          return { ...cat, annual: Math.round(base * preset.transportMultiplier) };
         }
         if (cat.name === 'Utilities') {
           return { ...cat, annual: preset.utilitiesAnnual };
@@ -276,11 +361,6 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
       return {
         plan: {
           ...s.plan,
-          personal: {
-            ...s.plan.personal,
-            stateOfResidence: stateName,
-            stateEffectiveTaxRate: preset.stateIncomeTaxRate,
-          },
           housing: {
             ...s.plan.housing,
             homeValue: preset.homeValue,
@@ -299,7 +379,10 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
   // ── Calculation ──────────────────────────────────────────────────────────
 
   calculate: async () => {
-    set({ isCalculating: true, showResults: false });
+    set({ isCalculating: true, showResults: false, calcError: null });
+
+    // Yield a macrotask so the spinner paints before the synchronous simulation.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     try {
       // Dynamic import keeps the projection engine out of the initial bundle.
@@ -310,8 +393,10 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
       set({ result, isCalculating: false, showResults: true });
     } catch (error) {
       console.error('Projection engine failed:', error);
-      set({ isCalculating: false });
-      throw error;
+      set({
+        isCalculating: false,
+        calcError: error instanceof Error ? error.message : 'Simulation failed',
+      });
     }
   },
 
@@ -319,39 +404,18 @@ export const usePlanStore = create<PlanStore>()((set, get) => ({
 
   resetPlan: () => set(initialState()),
 
-  exportPlanAsJSON: () => {
-    const { plan } = get();
-    return JSON.stringify(plan, null, 2);
-  },
-
   importPlanFromJSON: (json) => {
     try {
-      const parsed = JSON.parse(json) as FirePlan;
-
-      // Basic structural validation: ensure top-level keys exist.
-      const requiredKeys: (keyof FirePlan)[] = [
-        'personal',
-        'children',
-        'income',
-        'assets',
-        'expenses',
-        'housing',
-        'oneOffExpenses',
-        'inheritances',
-        'stressEvents',
-        'assumptions',
-      ];
-
-      for (const key of requiredKeys) {
-        if (!(key in parsed)) {
-          throw new Error(`Missing required plan section: ${key}`);
-        }
+      const parsed = JSON.parse(json) as Partial<FirePlan>;
+      if (typeof parsed !== 'object' || parsed === null) {
+        throw new Error('Plan JSON must be an object');
       }
 
       set({
-        plan: parsed,
+        plan: normalizePlan(parsed),
         result: null,
         showResults: false,
+        calcError: null,
       });
     } catch (error) {
       console.error('Failed to import plan:', error);

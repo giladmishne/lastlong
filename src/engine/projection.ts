@@ -17,30 +17,19 @@ import type {
 } from './types';
 
 import { estimateYearlyTax } from './tax-engine';
-import type { FilingStatus } from './tax-engine';
-import {
-  estimateSSBenefit,
-  adjustSSBenefitForAge,
-  applyCOLA,
-} from './social-security';
+import { estimateSSBenefit, adjustSSBenefitForAge } from './social-security';
 import { projectedHealthcareCost } from './healthcare';
 import { calculateRMD, getRMDStartAge } from './rmd';
 import { runMonteCarloSimulation } from './monte-carlo';
 import type { MonteCarloParams } from './monte-carlo';
-
-// ---------------------------------------------------------------------------
-// College Cost Constants (annual, in today's dollars)
-// ---------------------------------------------------------------------------
-
-const COLLEGE_COST_BY_TYPE: Record<string, number> = {
-  inStatePublic: 28000,
-  outOfStatePublic: 46000,
-  private: 62000,
-  none: 0,
-};
+import { COLLEGE_COSTS } from '@/data/college-costs';
 
 // ---------------------------------------------------------------------------
 // Helper: Inflation Adjustment
+//
+// Only for expense categories with a custom inflation-rate override. All
+// general-inflation amounts use the cumulative, stress-aware price index
+// built year-by-year in the main loop.
 // ---------------------------------------------------------------------------
 
 function inflationAdjust(baseAmount: number, inflationRate: number, years: number): number {
@@ -57,10 +46,12 @@ function getStockAllocation(plan: FirePlan, yearsInRetirement: number): number {
     return assumptions.stockAllocation;
   }
 
+  // Glide from the working-years allocation so there is no allocation jump
+  // at retirement (glidPathStartStocks is deprecated and ignored).
   const progress = Math.min(yearsInRetirement / assumptions.glidePathYears, 1);
   return (
-    assumptions.glidPathStartStocks +
-    (assumptions.glidePathEndStocks - assumptions.glidPathStartStocks) * progress
+    assumptions.stockAllocation +
+    (assumptions.glidePathEndStocks - assumptions.stockAllocation) * progress
   );
 }
 
@@ -72,6 +63,34 @@ function getNominalReturn(plan: FirePlan): number {
   return plan.assumptions.useConservativeReturns
     ? plan.assumptions.conservativeReturnRate
     : plan.assumptions.nominalReturnRate;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers: Withdrawal strategy (D1)
+// ---------------------------------------------------------------------------
+
+// Expected blended REAL portfolio return (base stock allocation; the glide
+// path is ignored for this estimate). Used as the VPW discount rate.
+function getExpectedRealReturn(plan: FirePlan): number {
+  const bondReturn = plan.assumptions.useConservativeReturns ? 0.03 : 0.04;
+  const nominalBlended =
+    plan.assumptions.stockAllocation * getNominalReturn(plan) +
+    (1 - plan.assumptions.stockAllocation) * bondReturn;
+  return (1 + nominalBlended) / (1 + plan.assumptions.inflationRate) - 1;
+}
+
+// VPW: fraction of the portfolio to spend with `remainingYears` of plan left
+// (endAge − age + 1), discounting at the expected blended real return.
+// factor = 1/ä(n), annuity-due since spending happens at the start of the
+// year before growth. Floored at 1/n so the portfolio still drains to zero
+// when the real return is <= 0.
+function vpwFactor(remainingYears: number, realReturn: number): number {
+  if (remainingYears <= 1) return 1;
+  const floor = 1 / remainingYears;
+  if (realReturn <= 0) return floor;
+  const annuityDue =
+    ((1 - Math.pow(1 + realReturn, -remainingYears)) / realReturn) * (1 + realReturn);
+  return Math.max(1 / annuityDue, floor);
 }
 
 // ---------------------------------------------------------------------------
@@ -91,11 +110,6 @@ function getActiveStressEvents(plan: FirePlan, age: number): StressEvent[] {
   });
 }
 
-// Is the market still in a stress-event drop/recovery phase?
-function isMarketStressed(event: StressEvent, age: number): boolean {
-  return age >= event.startAge && age < event.startAge + event.recoveryYears;
-}
-
 // Is the income still affected by this stress event?
 function isIncomeAffected(event: StressEvent, age: number): boolean {
   return age >= event.startAge && age < event.startAge + event.incomeLossDurationYears;
@@ -113,7 +127,7 @@ function isExtraExpenseActive(event: StressEvent, age: number): boolean {
 function calculateChildEducationCosts(
   children: Child[],
   yearsFromStart: number,
-  inflationRate: number,
+  priceIndex: number,
 ): { educationCost: number; childrenInCollege: string[] } {
   let educationCost = 0;
   const childrenInCollege: string[] = [];
@@ -128,9 +142,8 @@ function calculateChildEducationCosts(
     // Is this child in college?
     if (childAge >= collegeStartAge && childAge < collegeStartAge + collegeDuration) {
       childrenInCollege.push(child.name);
-      const baseCost = COLLEGE_COST_BY_TYPE[child.collegeType] ?? 0;
-      const adjustedCost = inflationAdjust(baseCost, inflationRate, yearsFromStart);
-      educationCost += adjustedCost;
+      const baseCost = COLLEGE_COSTS[child.collegeType].total;
+      educationCost += baseCost * priceIndex;
     }
   }
 
@@ -144,7 +157,7 @@ function calculateChildEducationCosts(
 function calculateChildSupportCosts(
   children: Child[],
   yearsFromStart: number,
-  inflationRate: number,
+  priceIndex: number,
 ): { supportCost: number; events: string[] } {
   let supportCost = 0;
   const events: string[] = [];
@@ -158,39 +171,43 @@ function calculateChildSupportCosts(
     const supportYears = child.supportEndAge - child.supportStartAge + 1;
     if (supportYears > 0 && child.rentSubsidy > 0) {
       const annualRentSubsidy = child.rentSubsidy / supportYears;
-      supportCost += inflationAdjust(annualRentSubsidy, inflationRate, yearsFromStart);
+      supportCost += annualRentSubsidy * priceIndex;
     }
 
     // One-time events at specific child ages
     if (childAge === child.supportStartAge) {
       // Grad school help (one-time at support start)
       if (child.gradSchoolHelp > 0) {
-        supportCost += inflationAdjust(child.gradSchoolHelp, inflationRate, yearsFromStart);
-        events.push(`${child.name}: grad school help $${Math.round(inflationAdjust(child.gradSchoolHelp, inflationRate, yearsFromStart)).toLocaleString()}`);
+        const amount = child.gradSchoolHelp * priceIndex;
+        supportCost += amount;
+        events.push(`${child.name}: grad school help $${Math.round(amount).toLocaleString()}`);
       }
     }
 
     if (childAge === child.supportStartAge + 1) {
       // Car help (one year after support start)
       if (child.carHelp > 0) {
-        supportCost += inflationAdjust(child.carHelp, inflationRate, yearsFromStart);
-        events.push(`${child.name}: car help $${Math.round(inflationAdjust(child.carHelp, inflationRate, yearsFromStart)).toLocaleString()}`);
+        const amount = child.carHelp * priceIndex;
+        supportCost += amount;
+        events.push(`${child.name}: car help $${Math.round(amount).toLocaleString()}`);
       }
     }
 
     if (childAge === 28) {
       // Wedding help (approximate typical age)
       if (child.weddingHelp > 0) {
-        supportCost += inflationAdjust(child.weddingHelp, inflationRate, yearsFromStart);
-        events.push(`${child.name}: wedding help $${Math.round(inflationAdjust(child.weddingHelp, inflationRate, yearsFromStart)).toLocaleString()}`);
+        const amount = child.weddingHelp * priceIndex;
+        supportCost += amount;
+        events.push(`${child.name}: wedding help $${Math.round(amount).toLocaleString()}`);
       }
     }
 
     if (childAge === child.supportEndAge) {
       // Down payment help at end of support period
       if (child.downPaymentHelp > 0) {
-        supportCost += inflationAdjust(child.downPaymentHelp, inflationRate, yearsFromStart);
-        events.push(`${child.name}: down payment help $${Math.round(inflationAdjust(child.downPaymentHelp, inflationRate, yearsFromStart)).toLocaleString()}`);
+        const amount = child.downPaymentHelp * priceIndex;
+        supportCost += amount;
+        events.push(`${child.name}: down payment help $${Math.round(amount).toLocaleString()}`);
       }
     }
   }
@@ -205,8 +222,7 @@ function calculateChildSupportCosts(
 function calculateOneOffExpenses(
   oneOffExpenses: OneOffExpense[],
   age: number,
-  yearsFromStart: number,
-  inflationRate: number,
+  priceIndex: number,
 ): { total: number; events: string[] } {
   let total = 0;
   const events: string[] = [];
@@ -221,9 +237,7 @@ function calculateOneOffExpenses(
 
     if (!applies) continue;
 
-    const amount = expense.inflationAdjusted
-      ? inflationAdjust(expense.amount, inflationRate, yearsFromStart)
-      : expense.amount;
+    const amount = expense.inflationAdjusted ? expense.amount * priceIndex : expense.amount;
 
     total += amount;
     events.push(`${expense.name}: $${Math.round(amount).toLocaleString()}`);
@@ -275,7 +289,7 @@ function calculateHousingCosts(
   plan: FirePlan,
   age: number,
   yearsFromStart: number,
-  inflationRate: number,
+  priceIndex: number,
 ): { total: number; events: string[] } {
   const { housing } = plan;
   const events: string[] = [];
@@ -294,27 +308,23 @@ function calculateHousingCosts(
   const homeValue = hasDownsized ? housing.downsizeHomeValue : housing.homeValue;
 
   // Property tax (grows with home value, approximated by inflation)
-  const propertyTax = inflationAdjust(
-    homeValue * housing.propertyTaxRate,
-    inflationRate,
-    yearsFromStart,
-  );
+  const propertyTax = homeValue * housing.propertyTaxRate * priceIndex;
 
   // Insurance
-  const insurance = inflationAdjust(housing.homeInsurance, inflationRate, yearsFromStart);
+  const insurance = housing.homeInsurance * priceIndex;
 
   // Maintenance
-  const maintenance = inflationAdjust(
-    housing.maintenanceAnnual,
-    inflationRate,
-    yearsFromStart,
-  );
+  const maintenance = housing.maintenanceAnnual * priceIndex;
 
   // Mortgage (fixed payment, not inflation-adjusted)
   const mortgagePaidOff = yearsFromStart >= housing.mortgageYearsLeft;
   const mortgage = mortgagePaidOff ? 0 : housing.monthlyMortgagePayment * 12;
 
-  if (mortgagePaidOff && yearsFromStart === housing.mortgageYearsLeft) {
+  if (
+    housing.monthlyMortgagePayment > 0 &&
+    housing.mortgageYearsLeft > 0 &&
+    yearsFromStart === housing.mortgageYearsLeft
+  ) {
     events.push('Mortgage paid off');
   }
 
@@ -327,7 +337,9 @@ function calculateHousingCosts(
 // Helper: Determine Withdrawal Amounts
 //
 // Strategy: Cash -> Taxable -> HSA (65+) -> Traditional -> Roth
-// Respects RMD requirements (forced from traditional first)
+// Respects RMD requirements (forced from traditional first).
+// Tracks the 10% early-withdrawal penalty (before age 59½) on traditional
+// distributions and on Roth earnings beyond the contribution basis.
 // ---------------------------------------------------------------------------
 
 interface WithdrawalResult {
@@ -338,6 +350,8 @@ interface WithdrawalResult {
   cashWithdrawal: number;
   ltcg: number;
   ordinaryFromWithdrawal: number;
+  rothBasisUsed: number;
+  earlyWithdrawalPenalty: number;
 }
 
 function calculateWithdrawals(
@@ -346,6 +360,7 @@ function calculateWithdrawals(
   taxableCostBasisPercent: number,
   traditionalBalance: number,
   rothBalance: number,
+  rothBasis: number,
   hsaBalance: number,
   cashBalance: number,
   rmdAmount: number,
@@ -359,9 +374,15 @@ function calculateWithdrawals(
     cashWithdrawal: 0,
     ltcg: 0,
     ordinaryFromWithdrawal: 0,
+    rothBasisUsed: 0,
+    earlyWithdrawalPenalty: 0,
   };
 
-  // First, honor RMD (forced distribution from traditional)
+  // Ages are modeled as integers, so age 59 is still "before 59½"
+  const isEarly = age < 59.5;
+
+  // First, honor RMD (forced distribution from traditional; RMDs only start
+  // at 73+, so never subject to the early-withdrawal penalty)
   if (rmdAmount > 0) {
     const actualRMD = Math.min(rmdAmount, traditionalBalance);
     result.traditionalWithdrawal = actualRMD;
@@ -400,19 +421,28 @@ function calculateWithdrawals(
     remaining -= fromHSA;
   }
 
-  // 4. Draw from traditional (taxed as ordinary income)
+  // 4. Draw from traditional (taxed as ordinary income; 10% penalty before 59½)
   const remainingTraditional = traditionalBalance - result.traditionalWithdrawal;
   if (remainingTraditional > 0 && remaining > 0) {
     const fromTraditional = Math.min(remaining, remainingTraditional);
     result.traditionalWithdrawal += fromTraditional;
     result.ordinaryFromWithdrawal += fromTraditional;
+    if (isEarly) {
+      result.earlyWithdrawalPenalty += fromTraditional * 0.1;
+    }
     remaining -= fromTraditional;
   }
 
-  // 5. Draw from Roth (tax-free; last resort to preserve tax-free growth)
+  // 5. Draw from Roth (last resort to preserve tax-free growth). Contribution
+  // basis comes out first and is tax/penalty-free at any age; earnings beyond
+  // basis before 59½ incur the 10% penalty.
   if (rothBalance > 0 && remaining > 0) {
     const fromRoth = Math.min(remaining, rothBalance);
     result.rothWithdrawal = fromRoth;
+    result.rothBasisUsed = Math.min(fromRoth, rothBasis);
+    if (isEarly) {
+      result.earlyWithdrawalPenalty += (fromRoth - result.rothBasisUsed) * 0.1;
+    }
     remaining -= fromRoth;
   }
 
@@ -429,28 +459,29 @@ function getEarnedIncome(
   yearsFromStart: number,
   isRetired: boolean,
   activeStressEvents: StressEvent[],
+  primaryAlive: boolean,
+  spouseAlive: boolean,
 ): { primary: number; spouse: number; events: string[] } {
   const events: string[] = [];
 
-  if (isRetired) {
-    // Check if spouse is still working
-    // TODO: Spouse retirement currently uses the same targetRetirementAge threshold
-    // as the primary person. A future enhancement should allow separate spouse
-    // retirement age configuration (e.g. via a spouseRetirementAge field or by
-    // recognizing spouse-specific entries in incomeChanges that set newIncome=0).
-    const spouseAge =
-      plan.personal.spouseAge != null ? plan.personal.spouseAge + yearsFromStart : null;
-    const spouseRetired =
-      spouseAge == null || spouseAge >= plan.assumptions.targetRetirementAge;
-
-    let spouseIncome = 0;
-    if (!spouseRetired && plan.income.spouseEarnedIncome > 0) {
-      spouseIncome =
+  // Spouse income (stops at death).
+  // TODO: Spouse retirement currently uses the same targetRetirementAge threshold
+  // as the primary person. A future enhancement should allow separate spouse
+  // retirement age configuration (e.g. via a spouseRetirementAge field or by
+  // recognizing spouse-specific entries in incomeChanges that set newIncome=0).
+  let spouse = 0;
+  if (spouseAlive && plan.personal.spouseAge != null && plan.income.spouseEarnedIncome > 0) {
+    const spouseAge = plan.personal.spouseAge + yearsFromStart;
+    const spouseRetired = spouseAge >= plan.assumptions.targetRetirementAge;
+    if (!spouseRetired) {
+      spouse =
         plan.income.spouseEarnedIncome *
-        Math.pow(1 + plan.income.spouseAnnualRaisePercent / 100, yearsFromStart);
+        Math.pow(1 + plan.income.spouseAnnualRaisePercent, yearsFromStart);
     }
+  }
 
-    return { primary: 0, spouse: spouseIncome, events };
+  if (isRetired || !primaryAlive) {
+    return { primary: 0, spouse, events };
   }
 
   // Check for planned income changes
@@ -469,13 +500,14 @@ function getEarnedIncome(
     }
   }
 
-  // Apply annual raises compounding from the age the income last changed,
-  // not from the start of the simulation (Bug fix: prevents e.g. (1.03)^12
-  // being applied immediately when switching to a new base income at age 57).
+  // Apply annual raises (decimal fraction, e.g. 0.03 = 3%) compounding from
+  // the age the income last changed, not from the start of the simulation
+  // (Bug fix: prevents e.g. (1.03)^12 being applied immediately when
+  // switching to a new base income at age 57).
   const raiseYears = incomeChangeAge != null
     ? age - incomeChangeAge
     : yearsFromStart;
-  let primary = baseIncome * Math.pow(1 + plan.income.annualRaisePercent / 100, raiseYears);
+  let primary = baseIncome * Math.pow(1 + plan.income.annualRaisePercent, raiseYears);
 
   // Apply stress event income reduction
   for (const event of activeStressEvents) {
@@ -490,18 +522,6 @@ function getEarnedIncome(
     }
   }
 
-  // Spouse income
-  let spouse = 0;
-  if (plan.personal.spouseAge != null && plan.income.spouseEarnedIncome > 0) {
-    const spouseAge = plan.personal.spouseAge + yearsFromStart;
-    const spouseRetired = spouseAge >= plan.assumptions.targetRetirementAge;
-    if (!spouseRetired) {
-      spouse =
-        plan.income.spouseEarnedIncome *
-        Math.pow(1 + plan.income.spouseAnnualRaisePercent / 100, yearsFromStart);
-    }
-  }
-
   return { primary, spouse, events };
 }
 
@@ -513,12 +533,12 @@ function calculateLivingExpenses(
   plan: FirePlan,
   yearsFromStart: number,
   isRetired: boolean,
-  activeStressEvents: StressEvent[],
-  age: number,
+  priceIndex: number,
 ): number {
-  const { expenses, assumptions } = plan;
+  const { expenses } = plan;
 
-  // Calculate category-by-category with specific inflation rates
+  // Category-by-category: categories with an explicit inflation override keep
+  // their own compounding; everything else tracks the stress-aware price index
   let total = 0;
   for (const category of expenses.categories) {
     // Skip healthcare category -- calculated separately
@@ -528,30 +548,18 @@ function calculateLivingExpenses(
     ) {
       continue;
     }
-    const rate = category.inflationRate ?? assumptions.inflationRate;
-    total += inflationAdjust(category.annual, rate, yearsFromStart);
+    total +=
+      category.inflationRate != null
+        ? inflationAdjust(category.annual, category.inflationRate, yearsFromStart)
+        : category.annual * priceIndex;
   }
 
   // Apply retirement spending adjustment
   if (isRetired) {
     if (expenses.retirementSpendingOverride != null) {
-      total = inflationAdjust(
-        expenses.retirementSpendingOverride,
-        assumptions.inflationRate,
-        yearsFromStart,
-      );
+      total = expenses.retirementSpendingOverride * priceIndex;
     } else {
       total *= expenses.retirementSpendingPercent / 100;
-    }
-  }
-
-  // Stress event inflation override
-  for (const event of activeStressEvents) {
-    if (event.inflationSpike > 0 && isExtraExpenseActive(event, age)) {
-      const extraInflation = event.inflationSpike - assumptions.inflationRate;
-      if (extraInflation > 0) {
-        total *= 1 + extraInflation;
-      }
     }
   }
 
@@ -560,97 +568,86 @@ function calculateLivingExpenses(
 
 // ---------------------------------------------------------------------------
 // Social Security Income for a Year
+//
+// Benefits are estimated in TODAY'S dollars, so each year's benefit is the
+// today's-dollar amount times the cumulative price index from simulation
+// start (this subsumes post-claim COLA at general inflation). Survivor rule
+// (D4): after one spouse dies, the survivor keeps the larger of the two
+// benefits.
 // ---------------------------------------------------------------------------
 
 function getSocialSecurityIncome(
   plan: FirePlan,
   age: number,
   yearsFromStart: number,
+  priceIndex: number,
+  primaryAlive: boolean,
+  spouseAlive: boolean,
 ): { primary: number; spouse: number; events: string[] } {
   const events: string[] = [];
-  let primary = 0;
-  let spouse = 0;
-
   const currentYear = new Date().getFullYear();
-  const ssClaimingAge = plan.income.socialSecurityAge;
 
+  // Each person's own entitlement this year (nominal), computed even for a
+  // deceased spouse so the survivor benefit below can use it
+  let primaryEntitled = 0;
+  const ssClaimingAge = plan.income.socialSecurityAge;
   if (age >= ssClaimingAge) {
     const birthYear = currentYear - plan.personal.age;
-
-    if (plan.income.estimatedSSBenefit != null) {
-      // User provided monthly SSA estimate (at FRA)
-      const annualAtClaimAge = adjustSSBenefitForAge(
-        plan.income.estimatedSSBenefit,
-        ssClaimingAge,
-        birthYear,
-      );
-      const yearsReceiving = age - ssClaimingAge;
-      primary = applyCOLA(annualAtClaimAge, yearsReceiving, plan.assumptions.inflationRate);
-    } else {
-      // Auto-calculate from earnings
-      const annualBenefit = estimateSSBenefit(
-        plan.income.earnedIncome,
-        ssClaimingAge,
-        birthYear,
-      );
-      const yearsReceiving = age - ssClaimingAge;
-      primary = applyCOLA(annualBenefit, yearsReceiving, plan.assumptions.inflationRate);
-    }
-
-    if (age === ssClaimingAge) {
-      events.push(
-        `Started Social Security at age ${ssClaimingAge} ($${Math.round(primary).toLocaleString()}/yr)`,
-      );
-    }
+    const annualTodayDollars =
+      plan.income.estimatedSSBenefit != null
+        ? // User provided monthly SSA estimate (at FRA)
+          adjustSSBenefitForAge(plan.income.estimatedSSBenefit, ssClaimingAge, birthYear)
+        : // Auto-calculate from earnings
+          estimateSSBenefit(plan.income.earnedIncome, ssClaimingAge, birthYear);
+    primaryEntitled = annualTodayDollars * priceIndex;
   }
 
-  // Spouse Social Security
-  if (plan.income.spouseSocialSecurityAge != null && plan.personal.spouseAge != null) {
-    const spouseAge = plan.personal.spouseAge + yearsFromStart;
-    const spouseClaimAge = plan.income.spouseSocialSecurityAge;
-
-    if (spouseAge >= spouseClaimAge) {
-      const spouseBirthYear = currentYear - plan.personal.spouseAge;
-
-      if (plan.income.spouseSSBenefit != null) {
-        const annualAtClaimAge = adjustSSBenefitForAge(
-          plan.income.spouseSSBenefit,
-          spouseClaimAge,
-          spouseBirthYear,
-        );
-        const yearsReceiving = spouseAge - spouseClaimAge;
-        spouse = applyCOLA(
-          annualAtClaimAge,
-          yearsReceiving,
-          plan.assumptions.inflationRate,
-        );
-      } else if (plan.income.spouseEarnedIncome > 0) {
-        const annualBenefit = estimateSSBenefit(
-          plan.income.spouseEarnedIncome,
-          spouseClaimAge,
-          spouseBirthYear,
-        );
-        const yearsReceiving = spouseAge - spouseClaimAge;
-        spouse = applyCOLA(
-          annualBenefit,
-          yearsReceiving,
-          plan.assumptions.inflationRate,
-        );
-      }
-
-      if (spouseAge === spouseClaimAge) {
-        events.push(
-          `Spouse started Social Security at age ${spouseClaimAge}`,
-        );
-      }
+  let spouseEntitled = 0;
+  const spouseAgeThisYear =
+    plan.personal.spouseAge != null ? plan.personal.spouseAge + yearsFromStart : null;
+  const spouseClaimAge = plan.income.spouseSocialSecurityAge;
+  if (spouseAgeThisYear != null && spouseClaimAge != null && spouseAgeThisYear >= spouseClaimAge) {
+    const spouseBirthYear = currentYear - plan.personal.spouseAge!;
+    let annualTodayDollars = 0;
+    if (plan.income.spouseSSBenefit != null) {
+      annualTodayDollars = adjustSSBenefitForAge(
+        plan.income.spouseSSBenefit,
+        spouseClaimAge,
+        spouseBirthYear,
+      );
+    } else if (plan.income.spouseEarnedIncome > 0) {
+      annualTodayDollars = estimateSSBenefit(
+        plan.income.spouseEarnedIncome,
+        spouseClaimAge,
+        spouseBirthYear,
+      );
     }
+    spouseEntitled = annualTodayDollars * priceIndex;
   }
 
   // Apply Social Security reduction (e.g., expected future benefit cuts)
   const ssReduction = plan.assumptions.socialSecurityReduction ?? 0;
   if (ssReduction > 0) {
-    primary *= 1 - ssReduction;
-    spouse *= 1 - ssReduction;
+    primaryEntitled *= 1 - ssReduction;
+    spouseEntitled *= 1 - ssReduction;
+  }
+
+  // Survivor benefit: deceased's benefit stops; survivor keeps max(own, deceased's)
+  let primary = primaryAlive ? primaryEntitled : 0;
+  let spouse = spouseAlive ? spouseEntitled : 0;
+  if (!primaryAlive && spouseAlive) {
+    spouse = Math.max(spouseEntitled, primaryEntitled);
+  } else if (!spouseAlive && primaryAlive && spouseAgeThisYear != null) {
+    primary = Math.max(primaryEntitled, spouseEntitled);
+  }
+
+  if (primaryAlive && age === ssClaimingAge) {
+    events.push(
+      `Started Social Security at age ${ssClaimingAge} ($${Math.round(primary).toLocaleString()}/yr)`,
+    );
+  }
+  if (spouseAlive && spouseAgeThisYear != null && spouseAgeThisYear === spouseClaimAge) {
+    events.push(`Spouse started Social Security at age ${spouseClaimAge}`);
   }
 
   return { primary, spouse, events };
@@ -664,9 +661,13 @@ export function runProjection(plan: FirePlan): YearProjection[] {
   const projections: YearProjection[] = [];
   const currentYear = new Date().getFullYear();
   const startAge = plan.personal.age;
+  // D4: run until the LAST survivor's life expectancy, mapping the spouse's
+  // life expectancy onto the primary's age axis
   const endAge = Math.max(
     plan.personal.lifeExpectancy,
-    plan.personal.spouseLifeExpectancy ?? 0,
+    plan.personal.spouseAge != null && plan.personal.spouseLifeExpectancy != null
+      ? startAge + (plan.personal.spouseLifeExpectancy - plan.personal.spouseAge)
+      : 0,
   );
   const birthYear = currentYear - startAge;
 
@@ -679,14 +680,60 @@ export function runProjection(plan: FirePlan): YearProjection[] {
   let cashBalance = plan.assets.cashSavings;
   let balance529Total = plan.children.reduce((sum, c) => sum + c.balance529, 0);
 
+  // Running Roth contribution basis (withdrawable tax/penalty-free at any age)
+  let rothBasis = Math.min(plan.assets.rothContributions, rothBalance);
+
+  // Add new money to the taxable account at 100% cost basis, blending it into
+  // the account's cost-basis percentage (used for inheritances, downsize
+  // proceeds, taxable contributions, and surplus redeposits)
+  const addToTaxableWithBasis = (amount: number) => {
+    if (amount <= 0) return;
+    const oldBalance = taxableBalance;
+    taxableBalance += amount;
+    if (taxableBalance > 0) {
+      const oldBasis = oldBalance * taxableCostBasisPercent;
+      taxableCostBasisPercent = (oldBasis + amount) / taxableBalance;
+    }
+  };
+
+  // D3: cumulative price indexes (1.0 = today), built year-by-year in the loop
+  let priceIndex = 1;
+  let healthcarePriceIndex = 1;
+
+  // D5: healthcare (ACA/IRMAA) income basis = PRIOR simulation year's income,
+  // which is closer to IRMAA's actual 2-year MAGI lookback. Year 0 uses
+  // current earned income.
+  let priorYearHealthcareIncome: number | null = null;
+
   // Track FI status
   let fireAchievedAge: number | null = null;
+
+  // D1: withdrawal-strategy state. Guardrails tracks its discretionary
+  // spending level in REAL (today's-dollar) terms — multiplying by the price
+  // index inflation-adjusts it — plus the initial withdrawal rate set in the
+  // first retirement year. VPW discounts at the expected blended real return.
+  let guardrailsDiscretionaryReal: number | null = null;
+  let guardrailsInitialWR = 0;
+  const expectedRealReturn = getExpectedRealReturn(plan);
+
+  // One-time event-log flags
+  let earlyPenaltyNoted = false;
+  const collegeNoted = new Set<string>();
 
   for (let yearIdx = 0; yearIdx <= endAge - startAge; yearIdx++) {
     const age = startAge + yearIdx;
     const year = currentYear + yearIdx;
     const spouseAge =
       plan.personal.spouseAge != null ? plan.personal.spouseAge + yearIdx : null;
+
+    // D4: each spouse dies deterministically at their own life expectancy;
+    // effects (income/SS/pension stop, single filing, single healthcare)
+    // apply from the year AFTER the death year
+    const primaryAlive = age <= plan.personal.lifeExpectancy;
+    const spouseAlive =
+      spouseAge != null &&
+      (plan.personal.spouseLifeExpectancy == null ||
+        spouseAge <= plan.personal.spouseLifeExpectancy);
 
     const events: string[] = [];
     const isRetired = age >= plan.assumptions.targetRetirementAge;
@@ -695,13 +742,37 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       events.push(`Retired at age ${age}`);
     }
 
+    if (age === plan.personal.lifeExpectancy && age < endAge) {
+      events.push('Primary passes (life expectancy)');
+    }
+    if (
+      spouseAge != null &&
+      spouseAge === plan.personal.spouseLifeExpectancy &&
+      age < endAge
+    ) {
+      events.push('Spouse passes (life expectancy)');
+    }
+
+    // After a death the survivor files as single
+    const filingStatusThisYear =
+      spouseAge != null && (!primaryAlive || !spouseAlive)
+        ? 'single'
+        : plan.personal.filingStatus;
+
+    // Ages of living household members: the (surviving) head plus the living
+    // spouse (or null). Used for taxes (65+ deduction) and healthcare.
+    const headAge = primaryAlive ? age : (spouseAge ?? age);
+    const livingSpouseAge = primaryAlive && spouseAlive ? spouseAge : null;
+
     // Portfolio start of year
     const portfolioStart =
       taxableBalance + traditionalBalance + rothBalance + hsaBalance + cashBalance;
 
-    // Get active stress events
+    // Get active stress events + event-log lines ("recovery complete" fires
+    // one year AFTER the active window, so check all enabled events)
     const activeStressEvents = getActiveStressEvents(plan, age);
-    for (const event of activeStressEvents) {
+    for (const event of plan.stressEvents) {
+      if (!event.enabled) continue;
       if (age === event.startAge) {
         events.push(`${event.name} begins`);
       }
@@ -716,30 +787,51 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       }
     }
 
-    // Effective inflation rate for this year
-    let effectiveInflation = plan.assumptions.inflationRate;
-    for (const event of activeStressEvents) {
-      if (event.inflationSpike > 0) {
-        effectiveInflation = Math.max(effectiveInflation, event.inflationSpike);
+    // D3: advance the cumulative price indexes. A stress event with a
+    // non-zero inflationSpike overrides the year's TOTAL inflation rate for
+    // both indexes while active (negative spike = deflation).
+    if (yearIdx > 0) {
+      let yearInflation = plan.assumptions.inflationRate;
+      let yearHealthcareInflation = plan.assumptions.healthcareInflationRate;
+      for (const event of activeStressEvents) {
+        if (event.inflationSpike !== 0) {
+          yearInflation = event.inflationSpike;
+          yearHealthcareInflation = event.inflationSpike;
+        }
       }
+      priceIndex *= 1 + yearInflation;
+      healthcarePriceIndex *= 1 + yearHealthcareInflation;
     }
 
     // ── INCOME ────────────────────────────────────────────────────────────
 
-    const income = getEarnedIncome(plan, age, yearIdx, isRetired, activeStressEvents);
+    const income = getEarnedIncome(
+      plan,
+      age,
+      yearIdx,
+      isRetired,
+      activeStressEvents,
+      primaryAlive,
+      spouseAlive,
+    );
     events.push(...income.events);
 
-    const ss = getSocialSecurityIncome(plan, age, yearIdx);
+    const ss = getSocialSecurityIncome(
+      plan,
+      age,
+      yearIdx,
+      priceIndex,
+      primaryAlive,
+      spouseAlive,
+    );
     events.push(...ss.events);
 
+    // Pension (primary's; stops at death). Entered in today's dollars and
+    // treated as COLA'd — the prior engine applied COLA from the start age —
+    // so it tracks the cumulative price index throughout.
     let pensionIncome = 0;
-    if (plan.income.pension > 0 && age >= plan.income.pensionStartAge) {
-      const yearsReceiving = age - plan.income.pensionStartAge;
-      pensionIncome = applyCOLA(
-        plan.income.pension,
-        yearsReceiving,
-        plan.assumptions.inflationRate,
-      );
+    if (primaryAlive && plan.income.pension > 0 && age >= plan.income.pensionStartAge) {
+      pensionIncome = plan.income.pension * priceIndex;
       if (age === plan.income.pensionStartAge) {
         events.push(
           `Pension started ($${Math.round(pensionIncome).toLocaleString()}/yr)`,
@@ -749,59 +841,37 @@ export function runProjection(plan: FirePlan): YearProjection[] {
 
     // ── EXPENSES ──────────────────────────────────────────────────────────
 
-    const livingExpenses = calculateLivingExpenses(
-      plan,
-      yearIdx,
-      isRetired,
-      activeStressEvents,
-      age,
-    );
+    // Baseline discretionary living expenses; in retirement a non-constant
+    // withdrawal strategy may replace this below (D1)
+    let livingExpenses = calculateLivingExpenses(plan, yearIdx, isRetired, priceIndex);
 
-    const housingResult = calculateHousingCosts(plan, age, yearIdx, effectiveInflation);
+    const housingResult = calculateHousingCosts(plan, age, yearIdx, priceIndex);
     events.push(...housingResult.events);
 
-    // Healthcare
+    // Healthcare (household-level: covers the living adults with a single ACA
+    // income cap; Medicare for anyone 65+). Income basis is the PRIOR year's
+    // earned + pension + taxable SS + traditional withdrawals + realized LTCG
+    // (Roth conversions would count too, but the engine doesn't model them).
     const householdSize =
-      1 +
-      (plan.personal.spouseAge != null ? 1 : 0) +
+      Math.max((primaryAlive ? 1 : 0) + (spouseAlive ? 1 : 0), 1) +
       plan.children.filter((c) => c.age + yearIdx < 26).length;
-    const totalIncomeForHealthcare =
-      income.primary + income.spouse + ss.primary + ss.spouse + pensionIncome;
+    const healthcareIncome = priorYearHealthcareIncome ?? income.primary + income.spouse;
 
-    let totalHealthcare = projectedHealthcareCost(
-      age,
-      totalIncomeForHealthcare,
+    const totalHealthcare = projectedHealthcareCost(
+      headAge,
+      livingSpouseAge,
+      healthcareIncome,
       householdSize,
-      plan.personal.filingStatus,
-      yearIdx,
-      plan.assumptions.healthcareInflationRate,
+      filingStatusThisYear,
+      healthcarePriceIndex,
+      priceIndex,
     );
-
-    // Spouse healthcare (different age may mean different coverage type)
-    if (spouseAge != null) {
-      totalHealthcare += projectedHealthcareCost(
-        spouseAge,
-        totalIncomeForHealthcare,
-        householdSize,
-        plan.personal.filingStatus,
-        yearIdx,
-        plan.assumptions.healthcareInflationRate,
-      );
-    }
 
     // Child education
-    const education = calculateChildEducationCosts(
-      plan.children,
-      yearIdx,
-      effectiveInflation,
-    );
+    const education = calculateChildEducationCosts(plan.children, yearIdx, priceIndex);
     for (const childName of education.childrenInCollege) {
-      const alreadyNoted =
-        yearIdx > 0 &&
-        projections[yearIdx - 1]?.events.some((e) =>
-          e.includes(`${childName} in college`),
-        );
-      if (!alreadyNoted) {
+      if (!collegeNoted.has(childName)) {
+        collegeNoted.add(childName);
         events.push(`${childName} in college`);
       }
     }
@@ -816,43 +886,144 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     }
 
     // Child post-college support
-    const childSupport = calculateChildSupportCosts(
-      plan.children,
-      yearIdx,
-      effectiveInflation,
-    );
+    const childSupport = calculateChildSupportCosts(plan.children, yearIdx, priceIndex);
     events.push(...childSupport.events);
 
     // One-off expenses
-    const oneOffs = calculateOneOffExpenses(
-      plan.oneOffExpenses,
-      age,
-      yearIdx,
-      effectiveInflation,
-    );
+    const oneOffs = calculateOneOffExpenses(plan.oneOffExpenses, age, priceIndex);
     events.push(...oneOffs.events);
 
     // Stress event extra expenses
     let stressEventCosts = 0;
     for (const event of activeStressEvents) {
       if (isExtraExpenseActive(event, age)) {
-        stressEventCosts += inflationAdjust(
-          event.extraExpenseAnnual,
-          effectiveInflation,
-          yearIdx,
-        );
+        stressEventCosts += event.extraExpenseAnnual * priceIndex;
       }
     }
 
-    // Housing downsize proceeds (added to taxable account)
+    // Lump-sum additions to the taxable account (reported for MC cash flows)
+    let lumpSumAdditions = 0;
+
+    // Housing downsize proceeds (added to taxable at 100% cost basis)
     if (plan.housing.planToDownsize && age === plan.housing.downsizeAge) {
-      const proceeds = plan.housing.downsizeProceedsNet;
-      const oldBalance = taxableBalance;
-      taxableBalance += proceeds;
-      // New money from sale is 100% cost basis (stepped up)
-      if (taxableBalance > 0) {
-        const oldBasis = oldBalance * taxableCostBasisPercent;
-        taxableCostBasisPercent = (oldBasis + proceeds) / taxableBalance;
+      addToTaxableWithBasis(plan.housing.downsizeProceedsNet);
+      lumpSumAdditions += plan.housing.downsizeProceedsNet;
+    }
+
+    // ── INHERITANCE ───────────────────────────────────────────────────────
+
+    // Inheritance is purely a balance addition (at 100% cost basis) — it is
+    // NOT counted as spendable income below, which would double-count it.
+    // Tax on the taxable portion is still assessed via otherOrdinaryIncome.
+    const inheritance = calculateInheritance(plan.inheritances, age);
+    events.push(...inheritance.events);
+
+    if (inheritance.amount > 0) {
+      addToTaxableWithBasis(inheritance.amount);
+      lumpSumAdditions += inheritance.amount;
+    }
+
+    // ── RMD ───────────────────────────────────────────────────────────────
+
+    const rmd = calculateRMD(age, traditionalBalance, birthYear);
+    if (rmd > 0 && age === getRMDStartAge(birthYear)) {
+      events.push(`RMDs begin at age ${age}`);
+    }
+
+    // ── INCOME TOTALS & PRELIMINARY TAX ───────────────────────────────────
+    // (computed before expenses are finalized: the withdrawal-strategy
+    // adjustment below needs the income and preliminary-tax picture)
+
+    const totalNonPortfolioIncome =
+      income.primary + income.spouse + ss.primary + ss.spouse + pensionIncome;
+
+    // Pre-tax contributions (traditional 401k + HSA) reduce ordinary taxable
+    // income. One-step approximation: taxes use the PLANNED amounts, while
+    // the actual contributions below remain capped by after-tax cash flow.
+    const plannedPreTaxContributions = isRetired
+      ? 0
+      : plan.assets.annual401kContribution + plan.assets.annualHSAContribution;
+
+    // Shared tax inputs for this year (survivor-aware filing status and ages)
+    const taxInputBase = {
+      wages: income.primary,
+      spouseWages: income.spouse,
+      socialSecurity: ss.primary + ss.spouse,
+      preTaxContributions: plannedPreTaxContributions,
+      filingStatus: filingStatusThisYear,
+      stateEffectiveRate: plan.personal.stateEffectiveTaxRate,
+      age: headAge,
+      spouseAge: livingSpouseAge,
+      priceLevel: priceIndex,
+    };
+
+    // Preliminary tax estimate (on earned income only, before withdrawals)
+    const prelimTax = estimateYearlyTax({
+      ...taxInputBase,
+      otherOrdinaryIncome: 0,
+      traditionalWithdrawal: 0,
+      ltcg: 0,
+    });
+
+    // ── WITHDRAWAL STRATEGY (D1) ──────────────────────────────────────────
+    //
+    // In retirement, the chosen strategy governs the DISCRETIONARY
+    // living-expense bucket (category expenses / spending override) only.
+    // Healthcare, housing, child/education costs, one-offs, and taxes stay
+    // as modeled. 'constant' keeps the inflation-adjusted baseline above.
+
+    if (isRetired && plan.assumptions.withdrawalStrategy !== 'constant') {
+      const nonDiscretionaryExpenses =
+        housingResult.total +
+        totalHealthcare +
+        educationFromPocket +
+        childSupport.supportCost +
+        oneOffs.total +
+        stressEventCosts;
+
+      switch (plan.assumptions.withdrawalStrategy) {
+        case 'percentOfPortfolio':
+          // Fixed fraction of the start-of-year portfolio balance
+          livingExpenses = plan.assumptions.withdrawalRate * portfolioStart;
+          break;
+
+        case 'vpw':
+          // Balance × annuity factor over the remaining plan years
+          livingExpenses = portfolioStart * vpwFactor(endAge - age + 1, expectedRealReturn);
+          break;
+
+        case 'guardrails':
+          // Simplified Guyton-Klinger. First retirement year: spend the
+          // modeled baseline and record the initial withdrawal rate. Later
+          // years: inflation-adjust the prior year's discretionary, cutting
+          // 10% when the would-be withdrawal rate exceeds 1.2x the initial
+          // rate and raising 10% below 0.8x. Rates use the pre-withdrawal
+          // (preliminary) tax estimate, since the final tax depends on the
+          // withdrawal being decided here.
+          if (guardrailsDiscretionaryReal === null) {
+            const initialNeed = Math.max(
+              livingExpenses +
+                nonDiscretionaryExpenses +
+                prelimTax.total -
+                totalNonPortfolioIncome,
+              0,
+            );
+            guardrailsInitialWR = portfolioStart > 0 ? initialNeed / portfolioStart : 0;
+          } else {
+            const candidate = guardrailsDiscretionaryReal * priceIndex;
+            const candidateNeed = Math.max(
+              candidate + nonDiscretionaryExpenses + prelimTax.total - totalNonPortfolioIncome,
+              0,
+            );
+            const currentWR = portfolioStart > 0 ? candidateNeed / portfolioStart : Infinity;
+            livingExpenses = candidate;
+            if (guardrailsInitialWR > 0) {
+              if (currentWR > guardrailsInitialWR * 1.2) livingExpenses = candidate * 0.9;
+              else if (currentWR < guardrailsInitialWR * 0.8) livingExpenses = candidate * 1.1;
+            }
+          }
+          guardrailsDiscretionaryReal = livingExpenses / priceIndex;
+          break;
       }
     }
 
@@ -865,47 +1036,7 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       oneOffs.total +
       stressEventCosts;
 
-    // ── INHERITANCE ───────────────────────────────────────────────────────
-
-    const inheritance = calculateInheritance(plan.inheritances, age);
-    events.push(...inheritance.events);
-
-    if (inheritance.amount > 0) {
-      const oldBalance = taxableBalance;
-      taxableBalance += inheritance.amount;
-      // Inherited assets get stepped-up basis
-      if (taxableBalance > 0) {
-        const oldBasis = oldBalance * taxableCostBasisPercent;
-        taxableCostBasisPercent = (oldBasis + inheritance.amount) / taxableBalance;
-      }
-    }
-
-    // ── RMD ───────────────────────────────────────────────────────────────
-
-    const rmd = calculateRMD(age, traditionalBalance, birthYear);
-    if (rmd > 0 && age === getRMDStartAge(birthYear)) {
-      events.push(`RMDs begin at age ${age}`);
-    }
-
     // ── DETERMINE WITHDRAWAL NEED ─────────────────────────────────────────
-
-    const totalNonPortfolioIncome =
-      income.primary +
-      income.spouse +
-      ss.primary +
-      ss.spouse +
-      pensionIncome +
-      inheritance.taxableAmount;
-
-    // Preliminary tax estimate (on earned income only, before withdrawals)
-    const prelimTax = estimateYearlyTax(
-      income.primary + income.spouse,
-      0, // no traditional withdrawal yet
-      ss.primary + ss.spouse, // social security
-      0, // no LTCG yet
-      plan.personal.filingStatus as FilingStatus,
-      plan.personal.stateEffectiveTaxRate,
-    );
 
     // Total need = expenses + taxes - non-portfolio income
     let totalNeedWithTax = Math.max(
@@ -916,10 +1047,11 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     // ── WITHDRAWALS (iterative to resolve tax-withdrawal circularity) ────
     //
     // Withdrawals create taxable income (traditional -> ordinary, taxable ->
-    // LTCG), which raises the tax bill beyond the preliminary estimate.
-    // We iterate 2-3 times: withdraw, compute full tax, check for shortfall,
-    // withdraw more to cover the delta, recompute. Converges quickly because
-    // the marginal tax on the incremental withdrawal is a fraction of it.
+    // LTCG) and possibly an early-withdrawal penalty, which raises the bill
+    // beyond the preliminary estimate. We iterate 2-3 times: withdraw,
+    // compute full tax + penalty, withdraw more to cover the delta,
+    // recompute. Converges quickly because the marginal tax on the
+    // incremental withdrawal is a fraction of it.
 
     const needsWithdrawal =
       isRetired || totalNonPortfolioIncome < totalExpenses + prelimTax.total;
@@ -931,82 +1063,45 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     const iterHSA = hsaBalance;
     const iterCash = cashBalance;
 
-    let withdrawals = needsWithdrawal
-      ? calculateWithdrawals(
-          totalNeedWithTax,
-          iterTaxable,
-          taxableCostBasisPercent,
-          iterTraditional,
-          iterRoth,
-          iterHSA,
-          iterCash,
-          rmd,
-          age,
-        )
-      : calculateWithdrawals(
-          0,
-          iterTaxable,
-          taxableCostBasisPercent,
-          iterTraditional,
-          iterRoth,
-          iterHSA,
-          iterCash,
-          rmd, // Still must take RMD even if not retired
-          age,
-        );
+    const sizeWithdrawals = (need: number) =>
+      calculateWithdrawals(
+        needsWithdrawal ? need : 0, // RMD is still taken even when 0
+        iterTaxable,
+        taxableCostBasisPercent,
+        iterTraditional,
+        iterRoth,
+        rothBasis,
+        iterHSA,
+        iterCash,
+        rmd,
+        age,
+      );
+
+    const fullTaxOn = (w: WithdrawalResult) =>
+      estimateYearlyTax({
+        ...taxInputBase,
+        otherOrdinaryIncome: pensionIncome + inheritance.taxableAmount,
+        traditionalWithdrawal: w.ordinaryFromWithdrawal,
+        ltcg: w.ltcg,
+      });
+
+    let withdrawals = sizeWithdrawals(totalNeedWithTax);
+    let fullTax = fullTaxOn(withdrawals);
 
     // Iterate to close the tax-withdrawal gap (max 3 iterations)
-    let fullTax = estimateYearlyTax(
-      income.primary + income.spouse + pensionIncome + inheritance.taxableAmount,
-      withdrawals.ordinaryFromWithdrawal,
-      ss.primary + ss.spouse,
-      withdrawals.ltcg,
-      plan.personal.filingStatus as FilingStatus,
-      plan.personal.stateEffectiveTaxRate,
-    );
-
     for (let taxIter = 0; taxIter < 3; taxIter++) {
-      const taxShortfall = fullTax.total - prelimTax.total;
-      if (taxShortfall <= 1) break; // converged (within $1)
-
-      // Need to withdraw more to cover the additional tax liability
-      totalNeedWithTax = Math.max(
-        totalExpenses + fullTax.total - totalNonPortfolioIncome,
+      const newNeed = Math.max(
+        totalExpenses +
+          fullTax.total +
+          withdrawals.earlyWithdrawalPenalty -
+          totalNonPortfolioIncome,
         0,
       );
+      if (newNeed - totalNeedWithTax <= 1) break; // converged (within $1)
 
-      withdrawals = needsWithdrawal
-        ? calculateWithdrawals(
-            totalNeedWithTax,
-            iterTaxable,
-            taxableCostBasisPercent,
-            iterTraditional,
-            iterRoth,
-            iterHSA,
-            iterCash,
-            rmd,
-            age,
-          )
-        : calculateWithdrawals(
-            0,
-            iterTaxable,
-            taxableCostBasisPercent,
-            iterTraditional,
-            iterRoth,
-            iterHSA,
-            iterCash,
-            rmd,
-            age,
-          );
-
-      fullTax = estimateYearlyTax(
-        income.primary + income.spouse + pensionIncome + inheritance.taxableAmount,
-        withdrawals.ordinaryFromWithdrawal,
-        ss.primary + ss.spouse,
-        withdrawals.ltcg,
-        plan.personal.filingStatus as FilingStatus,
-        plan.personal.stateEffectiveTaxRate,
-      );
+      totalNeedWithTax = newNeed;
+      withdrawals = sizeWithdrawals(totalNeedWithTax);
+      fullTax = fullTaxOn(withdrawals);
     }
 
     const totalWithdrawals =
@@ -1015,6 +1110,15 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       withdrawals.rothWithdrawal +
       withdrawals.hsaWithdrawal +
       withdrawals.cashWithdrawal;
+
+    // Total tax bill including the early-withdrawal penalty
+    const totalTaxThisYear = fullTax.total + withdrawals.earlyWithdrawalPenalty;
+    if (withdrawals.earlyWithdrawalPenalty > 0 && !earlyPenaltyNoted) {
+      earlyPenaltyNoted = true;
+      events.push(
+        `Early-withdrawal penalty (10% before age 59½): $${Math.round(withdrawals.earlyWithdrawalPenalty).toLocaleString()}`,
+      );
+    }
 
     // ── UPDATE BALANCES ───────────────────────────────────────────────────
 
@@ -1025,15 +1129,18 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     hsaBalance -= withdrawals.hsaWithdrawal;
     cashBalance -= withdrawals.cashWithdrawal;
 
+    // Withdrawn Roth contributions consume the running basis
+    rothBasis = Math.max(0, rothBasis - withdrawals.rothBasisUsed);
+
+    // ── CASH LEDGER: contributions, 529 funding, surplus redeposit ───────
+
+    // After-tax cash remaining this year
+    let availableCash =
+      totalNonPortfolioIncome + totalWithdrawals - totalExpenses - totalTaxThisYear;
+
     // Contributions (only while working, capped by available after-tax cash flow)
     let totalContributions = 0;
     if (!isRetired) {
-      // After-tax cash flow = earned income - taxes - living expenses
-      const afterTaxCashFlow = Math.max(
-        0,
-        income.primary + income.spouse - fullTax.total - totalExpenses,
-      );
-
       // Planned contributions (401k is pre-tax so fund it first)
       const planned401k = plan.assets.annual401kContribution;
       const plannedRoth = plan.assets.annualRothContribution;
@@ -1042,7 +1149,8 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       const totalPlanned = planned401k + plannedRoth + plannedHSA + plannedTaxable;
 
       // Scale contributions proportionally if cash flow can't support them all
-      const scale = totalPlanned > 0 ? Math.min(1, afterTaxCashFlow / totalPlanned) : 0;
+      const scale =
+        totalPlanned > 0 ? Math.min(1, Math.max(availableCash, 0) / totalPlanned) : 0;
 
       const actual401k = Math.round(planned401k * scale);
       const actualRoth = Math.round(plannedRoth * scale);
@@ -1051,37 +1159,59 @@ export function runProjection(plan: FirePlan): YearProjection[] {
 
       traditionalBalance += actual401k;
       rothBalance += actualRoth;
+      rothBasis += actualRoth;
       hsaBalance += actualHSA;
-      taxableBalance += actualTaxable;
+      addToTaxableWithBasis(actualTaxable); // new money enters at 100% basis
       totalContributions = actual401k + actualRoth + actualHSA + actualTaxable;
+      availableCash -= totalContributions;
     }
 
-    // 529 contributions (while working and children pre-college)
+    // D10: 529 contributions are a real cash outflow, capped by remaining
+    // cash (while working and children pre-college)
     const anyChildPreCollege = plan.children.some((c) => c.age + yearIdx < 22);
-    if (!isRetired && anyChildPreCollege && plan.children.length > 0) {
+    if (!isRetired && anyChildPreCollege) {
       // Simple model: $5,000/yr per child with a 529
-      const contribution529 = plan.children.filter((c) => c.balance529 > 0).length * 5000;
+      const planned529 = plan.children.filter((c) => c.balance529 > 0).length * 5000;
+      const contribution529 = Math.min(planned529, Math.max(availableCash, 0));
       balance529Total += contribution529;
+      availableCash -= contribution529;
+    }
+
+    // D6: redeposit any remaining surplus into taxable at 100% cost basis.
+    // Captures excess RMDs, working-year surplus beyond planned
+    // contributions, and SS/pension income beyond retirement spending.
+    if (availableCash > 0) {
+      addToTaxableWithBasis(availableCash);
+      totalContributions += availableCash;
     }
 
     // ── INVESTMENT RETURNS ────────────────────────────────────────────────
 
     let returnRate = getNominalReturn(plan);
 
-    // Apply stress event market impact
-    for (const event of activeStressEvents) {
+    // Stress-event market impact (D3): a non-zero drop overrides the year's
+    // stock return; each of the `recoveryYears` after it gets a geometric
+    // catch-up return so cumulative stock growth converges back to the
+    // no-shock path by the end of recovery (sequence-of-returns pain remains
+    // via withdrawals during the dip). Checked against all enabled events
+    // because recovery extends one year past the "active" window.
+    for (const event of plan.stressEvents) {
+      if (!event.enabled || event.marketDropPercent === 0) continue;
+      const dropFactor = 1 + event.marketDropPercent / 100;
       if (age === event.startAge) {
-        // Year of the shock: apply the market drop
         returnRate = event.marketDropPercent / 100;
-      } else if (isMarketStressed(event, age)) {
-        // Recovery years: linear interpolation back to normal
-        const yearsIntoEvent = age - event.startAge;
-        const recoveryProgress = yearsIntoEvent / event.recoveryYears;
+      } else if (
+        age > event.startAge &&
+        age <= event.startAge + event.recoveryYears &&
+        dropFactor > 0
+      ) {
         const normalReturn = getNominalReturn(plan);
-        // Gradually recover: start from a modest positive return, converge to normal
+        // Solve (1+drop) * (1+x)^N = (1+normal)^(N+1) for the catch-up rate x
         returnRate =
-          normalReturn * 0.5 * (1 - recoveryProgress) +
-          normalReturn * recoveryProgress;
+          Math.pow(
+            Math.pow(1 + normalReturn, event.recoveryYears + 1) / dropFactor,
+            1 / event.recoveryYears,
+          ) - 1;
       }
     }
 
@@ -1130,11 +1260,10 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     const totalPortfolioGrowth =
       growthTaxable + growthTraditional + growthRoth + growthHSA + growthCash;
 
-    // ── INFLATION ADJUSTMENT ──────────────────────────────────────────────
+    // ── REAL (TODAY'S-DOLLAR) VALUES ──────────────────────────────────────
 
-    const cumulativeInflation = Math.pow(1 + plan.assumptions.inflationRate, yearIdx);
-    const portfolioEndReal = cumulativeInflation > 0 ? portfolioEnd / cumulativeInflation : portfolioEnd;
-    const totalExpensesReal = cumulativeInflation > 0 ? totalExpenses / cumulativeInflation : totalExpenses;
+    const portfolioEndReal = priceIndex > 0 ? portfolioEnd / priceIndex : portfolioEnd;
+    const totalExpensesReal = priceIndex > 0 ? totalExpenses / priceIndex : totalExpenses;
 
     const totalIncomeThisYear =
       income.primary +
@@ -1145,12 +1274,17 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       totalWithdrawals +
       inheritance.amount;
 
-    const totalIncomeReal = cumulativeInflation > 0 ? totalIncomeThisYear / cumulativeInflation : totalIncomeThisYear;
+    const totalIncomeReal =
+      priceIndex > 0 ? totalIncomeThisYear / priceIndex : totalIncomeThisYear;
 
     // ── FINANCIAL INDEPENDENCE CHECK ──────────────────────────────────────
 
-    // FI = portfolio can sustain expenses at the stated withdrawal rate indefinitely
-    const annualExpenseNeed = totalExpenses - (ss.primary + ss.spouse + pensionIncome);
+    // FI = portfolio can sustain RECURRING expenses (living + housing +
+    // healthcare) at the stated withdrawal rate indefinitely. One-off,
+    // college, and child-support spikes are excluded from the FI number.
+    const sustainableExpenses = livingExpenses + housingResult.total + totalHealthcare;
+    const annualExpenseNeed =
+      sustainableExpenses - (ss.primary + ss.spouse + pensionIncome);
     const fiThreshold =
       annualExpenseNeed > 0 ? annualExpenseNeed / plan.assumptions.withdrawalRate : 0;
     const isFinanciallyIndependent = portfolioEnd >= fiThreshold;
@@ -1180,16 +1314,17 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       housing: Math.round(housingResult.total),
       healthcare: Math.round(totalHealthcare),
       childEducation: Math.round(education.educationCost),
+      educationFromPocket: Math.round(educationFromPocket),
       childSupport: Math.round(childSupport.supportCost),
       oneOffExpenses: Math.round(oneOffs.total),
       stressEventCosts: Math.round(stressEventCosts),
       totalExpenses: Math.round(totalExpenses),
-      // Taxes
-      federalTax: Math.round(fullTax.federal),
+      // Taxes (early-withdrawal penalty counts as federal tax)
+      federalTax: Math.round(fullTax.federal + withdrawals.earlyWithdrawalPenalty),
       stateTax: Math.round(fullTax.state),
       ficaTax: Math.round(fullTax.fica),
       capitalGainsTax: Math.round(fullTax.capitalGains + fullTax.niit),
-      totalTax: Math.round(fullTax.total),
+      totalTax: Math.round(totalTaxThisYear),
       effectiveTaxRate: fullTax.effectiveRate,
       // Tax detail: income composition
       ordinaryIncome: fullTax.ordinaryIncome,
@@ -1200,8 +1335,10 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       portfolioGrowth: Math.round(totalPortfolioGrowth),
       portfolioWithdrawals: Math.round(-totalWithdrawals),
       portfolioContributions: Math.round(totalContributions),
+      lumpSumAdditions: Math.round(lumpSumAdditions),
       portfolioEnd: Math.round(portfolioEnd),
       // Real values
+      priceIndex,
       portfolioEndReal: Math.round(portfolioEndReal),
       totalExpensesReal: Math.round(totalExpensesReal),
       totalIncomeReal: Math.round(totalIncomeReal),
@@ -1219,6 +1356,15 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     };
 
     projections.push(projection);
+
+    // D5: record this year's MAGI-like income as next year's healthcare basis
+    priorYearHealthcareIncome =
+      income.primary +
+      income.spouse +
+      pensionIncome +
+      fullTax.taxableSocialSecurity +
+      withdrawals.traditionalWithdrawal +
+      withdrawals.ltcg;
   }
 
   return projections;
@@ -1230,8 +1376,9 @@ export function runProjection(plan: FirePlan): YearProjection[] {
 
 function buildMonteCarloCashFlows(projections: YearProjection[]): number[] {
   return projections.map((p) => {
-    // Cash flow = contributions - withdrawals (withdrawals are stored negative)
-    return p.portfolioContributions + p.portfolioWithdrawals;
+    // Cash flow = contributions + lump sums (inheritance/downsize deposits)
+    // - withdrawals (withdrawals are stored negative)
+    return p.portfolioContributions + p.lumpSumAdditions + p.portfolioWithdrawals;
   });
 }
 
@@ -1277,19 +1424,12 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
 
   const stockAlloc = plan.assumptions.stockAllocation;
   const bondReturn = plan.assumptions.useConservativeReturns ? 0.03 : 0.04;
-  // Solve for implied stock return from blended nominal return
-  const impliedStockReturn =
-    stockAlloc > 0
-      ? (nominalReturn - bondReturn * (1 - stockAlloc)) / stockAlloc
-      : nominalReturn;
 
   const numTrials = plan.assumptions.monteCarloTrials || 10000;
   const seed = 42;
 
   // Only run Monte Carlo if the method calls for it
-  const shouldRunMC =
-    plan.assumptions.simulationMethod === 'monteCarlo' ||
-    plan.assumptions.simulationMethod === 'both';
+  const shouldRunMC = plan.assumptions.simulationMethod === 'monteCarlo';
 
   let monteCarloResults: MonteCarloResult | undefined;
   let successRate = 0;
@@ -1300,11 +1440,51 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
   let p90Ending = 0;
 
   if (shouldRunMC) {
+    // D1: balance-dependent withdrawal strategies (everything but 'constant')
+    // are recomputed inside each trial from the trial's own balance. The
+    // deterministic run supplies the per-year non-discretionary net flow
+    // (income - fixed expenses - taxes +/- contributions and lump sums), so
+    // taxes inside MC trials are approximated by the deterministic year's
+    // tax. 'constant' keeps the precomputed cash-flow path unchanged.
+    let strategy: MonteCarloParams['strategy'];
+    if (plan.assumptions.withdrawalStrategy !== 'constant') {
+      const startYearIdx = projections.findIndex((p) => p.isRetired);
+      if (startYearIdx !== -1) {
+        // In retirement, YearProjection.livingExpenses IS the deterministic
+        // discretionary spend; adding it back to the cash flow isolates the
+        // non-discretionary net flow for per-trial recomputation.
+        const discretionaryBaseline = projections.map((p) =>
+          p.isRetired ? p.livingExpenses : 0,
+        );
+        const expectedRealReturn = getExpectedRealReturn(plan);
+        strategy = {
+          type: plan.assumptions.withdrawalStrategy,
+          startYearIdx,
+          withdrawalRate: plan.assumptions.withdrawalRate,
+          discretionaryBaseline,
+          nonDiscretionaryNetFlow: cashFlows.map((cf, i) => cf + discretionaryBaseline[i]),
+          inflationFactors: projections.map((p, i) =>
+            i === 0 ? 1 : p.priceIndex / projections[i - 1].priceIndex,
+          ),
+          vpwFactors:
+            plan.assumptions.withdrawalStrategy === 'vpw'
+              ? projections.map((p, i) =>
+                  // remaining years to endAge = numYears - i (same axis as
+                  // the deterministic path's endAge - age + 1)
+                  p.isRetired ? vpwFactor(numYears - i, expectedRealReturn) : 0,
+                )
+              : undefined,
+        };
+      }
+    }
+
     const mcParams: MonteCarloParams = {
       numTrials,
       numYears,
       seed,
-      stockMean: impliedStockReturn,
+      // Same convention as the deterministic path: nominalReturnRate is the
+      // STOCK return, blended with the bond return by allocation
+      stockMean: nominalReturn,
       stockVol,
       bondMean: bondReturn,
       bondVol,
@@ -1312,22 +1492,29 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
       stockAllocation: stockAlloc,
       initialPortfolio,
       annualCashFlows: cashFlows,
-      inflationRate: plan.assumptions.inflationRate,
+      strategy,
     };
 
     const mcResult = runMonteCarloSimulation(mcParams);
 
+    // MC emits 0-based year indexes; map both percentiles and failure years
+    // to calendar years so chart lookups by YearProjection.year line up
+    const startYear = projections[0].year;
+
     monteCarloResults = {
       successRate: mcResult.successRate,
       percentilePortfolios: mcResult.percentilesByYear.map((p) => ({
-        year: p.year,
+        year: startYear + p.year,
         p10: Math.round(p.p10),
         p25: Math.round(p.p25),
         p50: Math.round(p.p50),
         p75: Math.round(p.p75),
         p90: Math.round(p.p90),
       })),
-      failureYearDistribution: mcResult.failureYearDistribution,
+      failureYearDistribution: mcResult.failureYearDistribution.map((f) => ({
+        year: startYear + f.year,
+        count: f.count,
+      })),
     };
 
     successRate = mcResult.successRate;

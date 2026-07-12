@@ -1,150 +1,59 @@
-import { LocationPreset } from '../engine/types';
+// ============================================================================
+// Cost-of-Living Tier Presets (LCOL / MCOL / HCOL / UHCOL)
+//
+// src/data/ is the single source of truth for these tables. They are consumed
+// by src/engine and src/components — do not redefine these values elsewhere.
+//
+// Presets deliberately carry no stateIncomeTaxRate: the state income tax rate
+// is set separately from the state dropdown via src/data/state-taxes.ts.
+// ============================================================================
 
-export const LOCATION_PRESETS: LocationPreset[] = [
+import type { LocationPreset } from '../engine/types';
+
+export type LocationTierPreset = Omit<LocationPreset, 'stateIncomeTaxRate'>;
+
+export interface ColTier {
+  key: string;
+  label: string;
+  description: string;
+  preset: LocationTierPreset;
+}
+
+export const COL_TIERS: ColTier[] = [
   {
-    name: 'Bay Area (SF/Berkeley/Oakland)',
-    region: 'HCOL',
-    homeValue: 1900000,
-    propertyTaxRate: 0.011,
-    stateIncomeTaxRate: 0.093,
-    foodMultiplier: 1.30,
-    utilitiesAnnual: 5400,
-    homeInsurance: 3000,
-    transportMultiplier: 1.15,
+    key: 'lcol', label: 'LCOL',
+    description: 'Low Cost of Living: Detroit, rural Midwest & Southeast, smaller metros',
+    preset: {
+      name: 'LCOL', region: 'LCOL', homeValue: 360000, propertyTaxRate: 0.012,
+      foodMultiplier: 0.98, utilitiesAnnual: 3300,
+      homeInsurance: 1900, transportMultiplier: 0.90,
+    },
   },
   {
-    name: 'New York City Metro',
-    region: 'HCOL',
-    homeValue: 1600000,
-    propertyTaxRate: 0.019,
-    stateIncomeTaxRate: 0.088,
-    foodMultiplier: 1.25,
-    utilitiesAnnual: 5000,
-    homeInsurance: 2800,
-    transportMultiplier: 1.10,
+    key: 'mcol', label: 'MCOL',
+    description: 'Moderate Cost of Living: Austin, Denver, Nashville, Dallas, Houston, Atlanta, Phoenix, Minneapolis–St. Paul, Portland',
+    preset: {
+      name: 'MCOL', region: 'MCOL', homeValue: 558000, propertyTaxRate: 0.010,
+      foodMultiplier: 1.05, utilitiesAnnual: 3850,
+      homeInsurance: 2200, transportMultiplier: 0.99,
+    },
   },
   {
-    name: 'Seattle Metro',
-    region: 'HCOL',
-    homeValue: 1000000,
-    propertyTaxRate: 0.010,
-    stateIncomeTaxRate: 0.0,
-    foodMultiplier: 1.15,
-    utilitiesAnnual: 4200,
-    homeInsurance: 2200,
-    transportMultiplier: 1.05,
+    key: 'hcol', label: 'HCOL',
+    description: 'High Cost of Living: Seattle, LA, Boston, Chicago, DC, Miami, Philadelphia, San Diego',
+    preset: {
+      name: 'HCOL', region: 'HCOL', homeValue: 1000000, propertyTaxRate: 0.010,
+      foodMultiplier: 1.17, utilitiesAnnual: 4300,
+      homeInsurance: 2400, transportMultiplier: 1.07,
+    },
   },
   {
-    name: 'Los Angeles Metro',
-    region: 'HCOL',
-    homeValue: 1150000,
-    propertyTaxRate: 0.0075,
-    stateIncomeTaxRate: 0.093,
-    foodMultiplier: 1.20,
-    utilitiesAnnual: 4000,
-    homeInsurance: 2500,
-    transportMultiplier: 1.10,
-  },
-  {
-    name: 'Boston Metro',
-    region: 'HCOL',
-    homeValue: 900000,
-    propertyTaxRate: 0.012,
-    stateIncomeTaxRate: 0.05,
-    foodMultiplier: 1.15,
-    utilitiesAnnual: 4800,
-    homeInsurance: 2400,
-    transportMultiplier: 1.05,
-  },
-  {
-    name: 'Austin, TX',
-    region: 'MCOL',
-    homeValue: 575000,
-    propertyTaxRate: 0.018,
-    stateIncomeTaxRate: 0.0,
-    foodMultiplier: 1.05,
-    utilitiesAnnual: 4200,
-    homeInsurance: 2800,
-    transportMultiplier: 1.0,
-  },
-  {
-    name: 'Denver, CO',
-    region: 'MCOL',
-    homeValue: 630000,
-    propertyTaxRate: 0.005,
-    stateIncomeTaxRate: 0.044,
-    foodMultiplier: 1.05,
-    utilitiesAnnual: 3800,
-    homeInsurance: 2200,
-    transportMultiplier: 1.0,
-  },
-  {
-    name: 'Portland, OR',
-    region: 'MCOL',
-    homeValue: 550000,
-    propertyTaxRate: 0.010,
-    stateIncomeTaxRate: 0.099,
-    foodMultiplier: 1.10,
-    utilitiesAnnual: 3600,
-    homeInsurance: 1800,
-    transportMultiplier: 1.0,
-  },
-  {
-    name: 'Nashville, TN',
-    region: 'MCOL',
-    homeValue: 475000,
-    propertyTaxRate: 0.007,
-    stateIncomeTaxRate: 0.0,
-    foodMultiplier: 1.0,
-    utilitiesAnnual: 3600,
-    homeInsurance: 2000,
-    transportMultiplier: 0.95,
-  },
-  {
-    name: 'Midwest Average',
-    region: 'LCOL',
-    homeValue: 350000,
-    propertyTaxRate: 0.015,
-    stateIncomeTaxRate: 0.045,
-    foodMultiplier: 1.0,
-    utilitiesAnnual: 3200,
-    homeInsurance: 1600,
-    transportMultiplier: 0.90,
-  },
-  {
-    name: 'Southeast Average',
-    region: 'LCOL',
-    homeValue: 370000,
-    propertyTaxRate: 0.009,
-    stateIncomeTaxRate: 0.05,
-    foodMultiplier: 0.95,
-    utilitiesAnnual: 3400,
-    homeInsurance: 2200,
-    transportMultiplier: 0.90,
-  },
-  {
-    name: 'Custom',
-    region: 'Custom',
-    homeValue: 500000,
-    propertyTaxRate: 0.012,
-    stateIncomeTaxRate: 0.05,
-    foodMultiplier: 1.0,
-    utilitiesAnnual: 3600,
-    homeInsurance: 2000,
-    transportMultiplier: 1.0,
+    key: 'uhcol', label: 'UHCOL',
+    description: 'Ultra High Cost of Living: San Francisco / Bay Area, New York City',
+    preset: {
+      name: 'UHCOL', region: 'UHCOL', homeValue: 1750000, propertyTaxRate: 0.015,
+      foodMultiplier: 1.28, utilitiesAnnual: 5200,
+      homeInsurance: 2900, transportMultiplier: 1.13,
+    },
   },
 ];
-
-/**
- * Look up a location preset by name. Returns undefined if not found.
- */
-export function getLocationPreset(name: string): LocationPreset | undefined {
-  return LOCATION_PRESETS.find((p) => p.name === name);
-}
-
-/**
- * Return all presets for a given cost-of-living region (HCOL, MCOL, LCOL).
- */
-export function getPresetsByRegion(region: string): LocationPreset[] {
-  return LOCATION_PRESETS.filter((p) => p.region === region);
-}

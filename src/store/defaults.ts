@@ -90,7 +90,6 @@ export function createDefaultPlan(): FirePlan {
       inflationRate: 0.03,
       healthcareInflationRate: 0.055,
       stockAllocation: 0.75,
-      bondAllocation: 0.25,
       withdrawalStrategy: 'constant',
       withdrawalRate: 0.04,
       simulationMethod: 'monteCarlo',

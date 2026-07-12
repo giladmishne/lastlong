@@ -1,13 +1,10 @@
 'use client';
 
 import { usePlanStore } from '../../store/plan-store';
+import { fmtPct } from './format';
 
 function fmtUSD(v: number): string {
   return '$' + v.toLocaleString('en-US');
-}
-
-function fmtPct(v: number): string {
-  return parseFloat((v * 100).toFixed(2)) + '%';
 }
 
 function Row({ label, value }: { label: string; value: string | number }) {
@@ -23,9 +20,10 @@ export default function InputsSummary() {
   const plan = usePlanStore((s) => s.plan);
   const { personal, income, assets, expenses, housing, assumptions, children, oneOffExpenses, inheritances, stressEvents } = plan;
 
+  // otherAssets is deliberately excluded: the engine does not simulate it (D8)
   const totalAssets =
     assets.taxableBrokerage + assets.traditional401k + assets.traditionalIRA +
-    assets.rothIRA + assets.hsa + assets.cashSavings + assets.otherAssets;
+    assets.rothIRA + assets.hsa + assets.cashSavings;
 
   const totalContributions =
     assets.annual401kContribution + assets.annualRothContribution +
@@ -47,8 +45,6 @@ export default function InputsSummary() {
   const methodLabels: Record<string, string> = {
     fixed: 'Fixed Returns',
     monteCarlo: 'Monte Carlo',
-    historical: 'Historical',
-    both: 'Both',
   };
 
   return (
@@ -63,7 +59,7 @@ export default function InputsSummary() {
           <Row label="Life Expectancy" value={personal.lifeExpectancy} />
           <Row label="Filing Status" value={personal.filingStatus === 'married' ? 'Married Filing Jointly' : personal.filingStatus === 'headOfHousehold' ? 'Head of Household' : 'Single'} />
           <Row label="State" value={personal.stateOfResidence} />
-          <Row label="State Tax Rate" value={fmtPct(personal.stateEffectiveTaxRate)} />
+          <Row label="State Tax Rate" value={fmtPct(personal.stateEffectiveTaxRate, 2, true)} />
           {personal.spouseAge !== null && (
             <>
               <Row label="Spouse Age" value={personal.spouseAge} />
@@ -76,11 +72,11 @@ export default function InputsSummary() {
         <div>
           <h4 className="text-sm font-semibold text-gray-700 border-b border-gray-200 pb-1 mb-2">Income</h4>
           <Row label="Earned Income" value={fmtUSD(income.earnedIncome)} />
-          <Row label="Annual Raise" value={fmtPct(income.annualRaisePercent)} />
+          <Row label="Annual Raise" value={fmtPct(income.annualRaisePercent, 2, true)} />
           {income.spouseEarnedIncome > 0 && (
             <>
               <Row label="Spouse Income" value={fmtUSD(income.spouseEarnedIncome)} />
-              <Row label="Spouse Raise" value={fmtPct(income.spouseAnnualRaisePercent)} />
+              <Row label="Spouse Raise" value={fmtPct(income.spouseAnnualRaisePercent, 2, true)} />
             </>
           )}
           <Row label="SS Claiming Age" value={income.socialSecurityAge} />
@@ -105,6 +101,9 @@ export default function InputsSummary() {
           {assets.rothIRA > 0 && <Row label="Roth IRA" value={fmtUSD(assets.rothIRA)} />}
           {assets.hsa > 0 && <Row label="HSA" value={fmtUSD(assets.hsa)} />}
           {assets.cashSavings > 0 && <Row label="Cash/Savings" value={fmtUSD(assets.cashSavings)} />}
+          {assets.otherAssets > 0 && (
+            <Row label="Other Assets (not included in projections)" value={fmtUSD(assets.otherAssets)} />
+          )}
           {totalContributions > 0 && <Row label="Annual Contributions" value={fmtUSD(totalContributions)} />}
         </div>
 
@@ -131,16 +130,16 @@ export default function InputsSummary() {
         {/* Assumptions */}
         <div>
           <h4 className="text-sm font-semibold text-gray-700 border-b border-gray-200 pb-1 mb-2">Assumptions</h4>
-          <Row label="Nominal Return" value={fmtPct(assumptions.nominalReturnRate)} />
-          <Row label="Inflation" value={fmtPct(assumptions.inflationRate)} />
-          <Row label="Healthcare Inflation" value={fmtPct(assumptions.healthcareInflationRate)} />
-          <Row label="Stocks / Bonds" value={`${Math.round(assumptions.stockAllocation * 100)}% / ${Math.round(assumptions.bondAllocation * 100)}%`} />
-          <Row label="Withdrawal Rate" value={fmtPct(assumptions.withdrawalRate)} />
+          <Row label="Nominal Return" value={fmtPct(assumptions.nominalReturnRate, 2, true)} />
+          <Row label="Inflation" value={fmtPct(assumptions.inflationRate, 2, true)} />
+          <Row label="Healthcare Inflation" value={fmtPct(assumptions.healthcareInflationRate, 2, true)} />
+          <Row label="Stocks / Bonds" value={`${Math.round(assumptions.stockAllocation * 100)}% / ${Math.round((1 - assumptions.stockAllocation) * 100)}%`} />
+          <Row label="Withdrawal Rate" value={fmtPct(assumptions.withdrawalRate, 2, true)} />
           <Row label="Withdrawal Strategy" value={strategyLabels[assumptions.withdrawalStrategy] ?? assumptions.withdrawalStrategy} />
           <Row label="Target Retirement" value={'Age ' + assumptions.targetRetirementAge} />
           <Row label="Simulation" value={methodLabels[assumptions.simulationMethod] ?? assumptions.simulationMethod} />
           {assumptions.socialSecurityReduction > 0 && (
-            <Row label="SS Benefit Cut" value={fmtPct(assumptions.socialSecurityReduction)} />
+            <Row label="SS Benefit Cut" value={fmtPct(assumptions.socialSecurityReduction, 2, true)} />
           )}
         </div>
 

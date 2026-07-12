@@ -1,6 +1,10 @@
 // ============================================================================
 // 2025 Federal Tax Data
-// Source: IRS Revenue Procedure 2024-40
+// Sources: IRS Revenue Procedure 2024-40; One Big Beautiful Bill Act (OBBBA,
+//          enacted 2025-07-04) for standard deduction amounts.
+//
+// src/data/ is the single source of truth for these tables. They are consumed
+// by src/engine and src/components — do not redefine these values elsewhere.
 // ============================================================================
 
 // ---------------------------------------------------------------------------
@@ -50,18 +54,22 @@ export const FEDERAL_TAX_BRACKETS: Record<FilingStatus, TaxBracket[]> = {
 };
 
 // ---------------------------------------------------------------------------
-// Standard Deduction (2025)
+// Standard Deduction (2025, as amended by OBBBA)
 // ---------------------------------------------------------------------------
 
 export const STANDARD_DEDUCTION: Record<FilingStatus, number> = {
-  single: 15000,
-  married: 30000,
-  headOfHousehold: 22500,
+  single: 15750,
+  married: 31500,
+  headOfHousehold: 23625,
 };
 
 /**
- * Additional standard deduction for taxpayers age 65+ or blind.
+ * Additional standard deduction for taxpayers age 65+ or blind (2025).
  * Per person, per qualifying condition.
+ *
+ * Note: the temporary OBBBA "senior bonus" deduction ($6,000 per person 65+,
+ * tax years 2025-2028, income-phased) is deliberately NOT modeled — it is
+ * temporary and would overstate after-tax income over a long planning horizon.
  */
 export const ADDITIONAL_STANDARD_DEDUCTION: Record<FilingStatus, number> = {
   single: 2000,
@@ -108,9 +116,15 @@ export const NIIT_THRESHOLDS: Record<FilingStatus, number> = {
 // FICA / Payroll Taxes (2025)
 // ---------------------------------------------------------------------------
 
+/**
+ * 2025 Social Security taxable wage base. Single source for both FICA
+ * withholding and the SS earnings cap (do not repeat this value).
+ */
+export const SS_WAGE_BASE_2025 = 176100;
+
 export const FICA = {
   socialSecurityRate: 0.062, // employee portion
-  socialSecurityWageCap: 176100, // 2025 wage base
+  socialSecurityWageCap: SS_WAGE_BASE_2025,
   medicareRate: 0.0145, // employee portion
   additionalMedicareRate: 0.009, // on earnings above threshold
   additionalMedicareThreshold: {
@@ -169,8 +183,8 @@ export const IRMAA_BRACKETS_SINGLE: IRMAABracket[] = [
   { magiMin: 0,      magiMax: 106000,  partBMonthly: 0,     partDMonthly: 0 },
   { magiMin: 106000, magiMax: 133000,  partBMonthly: 74.0,  partDMonthly: 13.70 },
   { magiMin: 133000, magiMax: 167000,  partBMonthly: 185.0, partDMonthly: 35.30 },
-  { magiMin: 167000, magiMax: 200000,  partBMonthly: 295.9, partDMonthly: 56.90 },
-  { magiMin: 200000, magiMax: 500000,  partBMonthly: 406.9, partDMonthly: 78.50 },
+  { magiMin: 167000, magiMax: 200000,  partBMonthly: 295.9, partDMonthly: 57.00 },
+  { magiMin: 200000, magiMax: 500000,  partBMonthly: 406.9, partDMonthly: 78.60 },
   { magiMin: 500000, magiMax: Infinity, partBMonthly: 443.9, partDMonthly: 85.80 },
 ];
 
@@ -178,10 +192,22 @@ export const IRMAA_BRACKETS_MARRIED: IRMAABracket[] = [
   { magiMin: 0,      magiMax: 212000,  partBMonthly: 0,     partDMonthly: 0 },
   { magiMin: 212000, magiMax: 266000,  partBMonthly: 74.0,  partDMonthly: 13.70 },
   { magiMin: 266000, magiMax: 334000,  partBMonthly: 185.0, partDMonthly: 35.30 },
-  { magiMin: 334000, magiMax: 400000,  partBMonthly: 295.9, partDMonthly: 56.90 },
-  { magiMin: 400000, magiMax: 750000,  partBMonthly: 406.9, partDMonthly: 78.50 },
+  { magiMin: 334000, magiMax: 400000,  partBMonthly: 295.9, partDMonthly: 57.00 },
+  { magiMin: 400000, magiMax: 750000,  partBMonthly: 406.9, partDMonthly: 78.60 },
   { magiMin: 750000, magiMax: Infinity, partBMonthly: 443.9, partDMonthly: 85.80 },
 ];
+
+// ---------------------------------------------------------------------------
+// Federal Poverty Level (2025 HHS Poverty Guidelines, Continental US)
+// Used for ACA premium subsidy calculations.
+// ---------------------------------------------------------------------------
+
+export const FPL_BASE_2025 = 15650; // 1-person household
+export const FPL_PER_ADDITIONAL_PERSON_2025 = 5500; // per additional person
+
+export function getFederalPovertyLevel(householdSize: number): number {
+  return FPL_BASE_2025 + Math.max(householdSize - 1, 0) * FPL_PER_ADDITIONAL_PERSON_2025;
+}
 
 // ---------------------------------------------------------------------------
 // Retirement Account Contribution Limits (2025)
@@ -211,24 +237,20 @@ export const CONTRIBUTION_LIMITS = {
 
 // ---------------------------------------------------------------------------
 // Social Security (2025)
+//
+// The taxable wage base is SS_WAGE_BASE_2025 above. Full retirement age and
+// early/delayed claiming adjustment factors are NOT duplicated here — use
+// getFullRetirementAge / getAgeAdjustmentFactor in src/engine/social-security.ts,
+// which model the full birth-year schedule.
 // ---------------------------------------------------------------------------
 
 export const SOCIAL_SECURITY = {
-  // Maximum taxable earnings
-  maxTaxableEarnings: 176100,
-  // Full retirement age by birth year (simplified)
-  fullRetirementAge: 67, // for those born 1960+
-  // Benefit reduction for early claiming (per month before FRA)
-  earlyReductionFirst36Months: 5 / 900, // ~0.5556% per month
-  earlyReductionAfter36Months: 5 / 1200, // ~0.4167% per month
-  // Delayed retirement credits (per month after FRA, up to age 70)
-  delayedRetirementCredit: 2 / 300, // ~0.6667% per month = 8% per year
   // Earnings test (before FRA)
   earningsTestExemptAmount: 23400, // 2025
   earningsTestWithholdRate: 0.50, // $1 for every $2 over limit
   earningsTestExemptAmountYearOfFRA: 62160,
   earningsTestWithholdRateYearOfFRA: 1 / 3, // $1 for every $3 over limit
-  // Taxation of benefits thresholds
+  // Taxation of benefits thresholds (fixed in nominal dollars by law)
   taxThresholds: {
     single: { tier1: 25000, tier2: 34000 },
     married: { tier1: 32000, tier2: 44000 },
@@ -244,156 +266,12 @@ export const SOCIAL_SECURITY = {
 };
 
 // ---------------------------------------------------------------------------
-// Tax Calculation Utilities
+// Table Lookup Utilities
+//
+// Tax *computation* (progressive brackets, LTCG stacking, NIIT, FICA, IRMAA)
+// lives in src/engine/tax-engine.ts and src/engine/healthcare.ts. Only
+// table-driven lookups belong here.
 // ---------------------------------------------------------------------------
-
-/**
- * Calculate progressive tax using a bracket schedule.
- *
- * @param taxableIncome - The taxable income amount
- * @param brackets - The bracket schedule to apply
- * @returns Total tax owed
- */
-export function calculateProgressiveTax(
-  taxableIncome: number,
-  brackets: TaxBracket[],
-): number {
-  if (taxableIncome <= 0) return 0;
-
-  let tax = 0;
-  for (const bracket of brackets) {
-    if (taxableIncome <= bracket.min) break;
-    const taxableInBracket = Math.min(taxableIncome, bracket.max) - bracket.min;
-    tax += taxableInBracket * bracket.rate;
-  }
-  return tax;
-}
-
-/**
- * Calculate the marginal tax rate for a given income level.
- *
- * @param taxableIncome - The taxable income
- * @param brackets - The bracket schedule
- * @returns The marginal rate
- */
-export function getMarginalRate(
-  taxableIncome: number,
-  brackets: TaxBracket[],
-): number {
-  if (taxableIncome <= 0) return 0;
-  for (const bracket of brackets) {
-    if (taxableIncome > bracket.min && taxableIncome <= bracket.max) {
-      return bracket.rate;
-    }
-  }
-  return brackets[brackets.length - 1].rate;
-}
-
-/**
- * Calculate federal income tax for a given taxable income and filing status.
- * Does NOT include capital gains, FICA, or NIIT.
- *
- * @param taxableIncome - Ordinary taxable income (after deductions)
- * @param filingStatus - Filing status
- * @returns Federal income tax on ordinary income
- */
-export function calculateFederalIncomeTax(
-  taxableIncome: number,
-  filingStatus: FilingStatus,
-): number {
-  return calculateProgressiveTax(taxableIncome, FEDERAL_TAX_BRACKETS[filingStatus]);
-}
-
-/**
- * Calculate long-term capital gains tax.
- * The capital gains brackets stack on top of ordinary income.
- *
- * @param ordinaryTaxableIncome - Ordinary taxable income (for stacking)
- * @param longTermGains - Long-term capital gains amount
- * @param filingStatus - Filing status
- * @returns Capital gains tax
- */
-export function calculateCapitalGainsTax(
-  ordinaryTaxableIncome: number,
-  longTermGains: number,
-  filingStatus: FilingStatus,
-): number {
-  if (longTermGains <= 0) return 0;
-
-  const brackets = CAPITAL_GAINS_BRACKETS[filingStatus];
-  let tax = 0;
-  // Capital gains stack on top of ordinary income
-  let filled = Math.max(0, ordinaryTaxableIncome);
-  let remaining = longTermGains;
-
-  for (const bracket of brackets) {
-    if (remaining <= 0) break;
-    if (filled >= bracket.max) continue;
-
-    const spaceInBracket = bracket.max - Math.max(filled, bracket.min);
-    const taxableInBracket = Math.min(remaining, spaceInBracket);
-
-    if (taxableInBracket > 0) {
-      tax += taxableInBracket * bracket.rate;
-      remaining -= taxableInBracket;
-      filled += taxableInBracket;
-    }
-  }
-
-  return tax;
-}
-
-/**
- * Calculate Net Investment Income Tax (NIIT).
- * 3.8% on the lesser of net investment income or excess MAGI over threshold.
- *
- * @param magi - Modified Adjusted Gross Income
- * @param netInvestmentIncome - Total net investment income (dividends, interest, cap gains, etc.)
- * @param filingStatus - Filing status
- * @returns NIIT amount
- */
-export function calculateNIIT(
-  magi: number,
-  netInvestmentIncome: number,
-  filingStatus: FilingStatus,
-): number {
-  const threshold = NIIT_THRESHOLDS[filingStatus];
-  const excessMagi = Math.max(0, magi - threshold);
-  if (excessMagi <= 0 || netInvestmentIncome <= 0) return 0;
-  return Math.min(excessMagi, netInvestmentIncome) * NIIT_RATE;
-}
-
-/**
- * Calculate FICA taxes (employee portion only).
- *
- * @param earnedIncome - W-2 earned income
- * @param filingStatus - Filing status
- * @returns Object with Social Security tax, Medicare tax, and total
- */
-export function calculateFICA(
-  earnedIncome: number,
-  filingStatus: FilingStatus,
-): { socialSecurity: number; medicare: number; additionalMedicare: number; total: number } {
-  if (earnedIncome <= 0) {
-    return { socialSecurity: 0, medicare: 0, additionalMedicare: 0, total: 0 };
-  }
-
-  const socialSecurity = Math.min(earnedIncome, FICA.socialSecurityWageCap) * FICA.socialSecurityRate;
-  const medicare = earnedIncome * FICA.medicareRate;
-
-  const additionalMedicareThreshold = FICA.additionalMedicareThreshold[filingStatus];
-  const additionalMedicare =
-    earnedIncome > additionalMedicareThreshold
-      ? (earnedIncome - additionalMedicareThreshold) * FICA.additionalMedicareRate
-      : 0;
-
-  return {
-    socialSecurity,
-    medicare,
-    additionalMedicare,
-    total: socialSecurity + medicare + additionalMedicare,
-  };
-}
 
 /**
  * Calculate the taxable portion of Social Security benefits.
@@ -436,32 +314,9 @@ export function calculateTaxableSSBenefits(
 }
 
 /**
- * Get annual IRMAA surcharge based on MAGI (from 2 years prior).
- *
- * @param magi - Modified Adjusted Gross Income from 2 years prior
- * @param filingStatus - Filing status
- * @returns Annual surcharge (Part B + Part D combined, for one person)
- */
-export function calculateIRMAA(
-  magi: number,
-  filingStatus: FilingStatus,
-): number {
-  const brackets =
-    filingStatus === 'married' ? IRMAA_BRACKETS_MARRIED : IRMAA_BRACKETS_SINGLE;
-
-  for (const bracket of brackets) {
-    if (magi >= bracket.magiMin && magi < bracket.magiMax) {
-      return (bracket.partBMonthly + bracket.partDMonthly) * 12;
-    }
-  }
-
-  // Above all thresholds - use the highest bracket
-  const top = brackets[brackets.length - 1];
-  return (top.partBMonthly + top.partDMonthly) * 12;
-}
-
-/**
- * Determine the standard deduction, including additional deduction for age 65+.
+ * Determine the standard deduction, including the additional deduction for
+ * age 65+. Deliberately excludes the temporary OBBBA senior bonus deduction
+ * (see ADDITIONAL_STANDARD_DEDUCTION note).
  *
  * @param filingStatus - Filing status
  * @param age - Taxpayer's age

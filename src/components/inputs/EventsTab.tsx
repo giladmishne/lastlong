@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { usePlanStore } from '../../store/plan-store';
+import { usePlanStore, generateId } from '../../store/plan-store';
 import {
   ONE_OFF_EXPENSE_PRESETS,
   STRESS_EVENT_PRESETS,
@@ -37,18 +37,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
-
-function generateId(): string {
-  return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-}
+import { formatCurrency, parseCurrency } from './fields';
 
 const EXPENSE_CATEGORIES: { value: OneOffExpense['category']; label: string }[] = [
   { value: 'moving', label: 'Moving / Relocation' },
@@ -73,9 +62,9 @@ function OneOffExpensesSection() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState<OneOffExpense['category']>('other');
   const [amount, setAmount] = useState('');
-  const [age, setAge] = useState(Math.max(personal.age, personal.age + 5));
+  const [age, setAge] = useState(personal.age + 5);
   const [recurring, setRecurring] = useState(false);
-  const [recurringEndAge, setRecurringEndAge] = useState(Math.max(personal.age + 1, personal.age + 15));
+  const [recurringEndAge, setRecurringEndAge] = useState(personal.age + 15);
   const [inflationAdjusted, setInflationAdjusted] = useState(true);
 
   function addCustomExpense() {
@@ -503,6 +492,7 @@ function StressEventsSection() {
   const addStressEvent = usePlanStore((s) => s.addStressEvent);
   const removeStressEvent = usePlanStore((s) => s.removeStressEvent);
   const toggleStressEvent = usePlanStore((s) => s.toggleStressEvent);
+  const updateStressEvent = usePlanStore((s) => s.updateStressEvent);
 
   const [showCustom, setShowCustom] = useState(false);
   const [customName, setCustomName] = useState('');
@@ -519,35 +509,26 @@ function StressEventsSection() {
     const preset = STRESS_EVENT_PRESETS[key];
     if (!preset) return;
     // Check if already added
-    if (stressEvents.some((e) => e.name === preset.name)) return;
-    const event: StressEvent = {
-      id: generateId(),
+    if (stressEvents.some((e) => e.presetKey === key)) return;
+    addStressEvent({
       ...preset,
+      presetKey: key,
       startAge: personal.age + 5,
       enabled: true,
-    };
-    addStressEvent(event);
+    });
   }
 
   function handleUpdateStartAge(id: string, raw: number) {
-    const existing = stressEvents.find((e) => e.id === id);
-    if (!existing) return;
-    removeStressEvent(id);
-    addStressEvent({ ...existing, startAge: raw });
+    updateStressEvent(id, { startAge: raw });
   }
 
   function handleBlurStartAge(id: string, raw: number) {
-    const age = Math.max(personal.age, Math.min(100, raw));
-    const existing = stressEvents.find((e) => e.id === id);
-    if (!existing) return;
-    removeStressEvent(id);
-    addStressEvent({ ...existing, startAge: age });
+    updateStressEvent(id, { startAge: Math.max(personal.age, Math.min(100, raw)) });
   }
 
   function addCustomEvent() {
     if (!customName) return;
-    const event: StressEvent = {
-      id: generateId(),
+    const event: Omit<StressEvent, 'id'> = {
       type: 'custom',
       name: customName,
       description: customDesc,
@@ -575,6 +556,9 @@ function StressEventsSection() {
   }
 
   const presetKeys = Object.keys(STRESS_EVENT_PRESETS);
+  // Events not linked to a preset card (custom events and events imported
+  // from plans saved before presetKey existed) get their own list below.
+  const customEvents = stressEvents.filter((e) => !e.presetKey);
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -590,7 +574,7 @@ function StressEventsSection() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
         {presetKeys.map((key) => {
           const preset = STRESS_EVENT_PRESETS[key];
-          const existing = stressEvents.find((e) => e.name === preset.name);
+          const existing = stressEvents.find((e) => e.presetKey === key);
           const isAdded = !!existing;
 
           return (
@@ -685,6 +669,87 @@ function StressEventsSection() {
           );
         })}
       </div>
+
+      {/* Custom Events List */}
+      {customEvents.length > 0 && (
+        <div className="mb-4">
+          <p className="text-xs font-medium text-gray-500 mb-2">Your Custom Events</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {customEvents.map((event) => (
+              <div
+                key={event.id}
+                className={`border rounded-lg p-4 transition-all ${
+                  event.enabled ? 'border-red-300 bg-red-50' : 'border-gray-300 bg-gray-50'
+                }`}
+              >
+                <div className="flex items-start justify-between mb-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-900">{event.name}</h4>
+                    {event.description && (
+                      <p className="text-xs text-gray-500 mt-0.5">{event.description}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleStressEvent(event.id)}
+                    className="flex-shrink-0 ml-2"
+                    title={event.enabled ? 'Disable' : 'Enable'}
+                  >
+                    {event.enabled ? (
+                      <ToggleRight className="w-6 h-6 text-red-500" />
+                    ) : (
+                      <ToggleLeft className="w-6 h-6 text-gray-400" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {event.marketDropPercent !== 0 && (
+                    <span className="px-2 py-0.5 bg-white rounded border border-gray-200 text-gray-600">
+                      Market: {event.marketDropPercent}%
+                    </span>
+                  )}
+                  {event.incomeLossPercent !== 0 && (
+                    <span className="px-2 py-0.5 bg-white rounded border border-gray-200 text-gray-600">
+                      Income: {event.incomeLossPercent}% for {event.incomeLossDurationYears}yr
+                    </span>
+                  )}
+                  {event.recoveryYears > 0 && (
+                    <span className="px-2 py-0.5 bg-white rounded border border-gray-200 text-gray-600">
+                      Recovery: {event.recoveryYears}yr
+                    </span>
+                  )}
+                  {event.extraExpenseAnnual > 0 && (
+                    <span className="px-2 py-0.5 bg-white rounded border border-gray-200 text-gray-600">
+                      +${formatCurrency(event.extraExpenseAnnual)}/yr
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3 mt-3 pt-3 border-t border-gray-200">
+                  <label className="text-xs text-gray-500">Start age:</label>
+                  <input
+                    type="number"
+                    min={personal.age}
+                    max={100}
+                    value={event.startAge}
+                    onChange={(e) => handleUpdateStartAge(event.id, Number(e.target.value))}
+                    onBlur={(e) => handleBlurStartAge(event.id, Number(e.target.value))}
+                    className="w-20 px-2 py-1 border border-gray-300 rounded text-sm focus:ring-1 focus:ring-blue-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeStressEvent(event.id)}
+                    className="ml-auto p-1 text-red-400 hover:text-red-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Custom Event */}
       <div className="border-t border-gray-200 pt-4">

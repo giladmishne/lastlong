@@ -2,55 +2,20 @@
 
 import { usePlanStore } from '../../store/plan-store';
 import { Wallet, PiggyBank, TrendingUp } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
-
-function CurrencyInput({
-  label,
-  value,
-  onChange,
-  helpText,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  helpText?: string;
-}) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
-      <div className="relative">
-        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-        <input
-          type="text"
-          value={formatCurrency(value)}
-          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
-          className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-        />
-      </div>
-      {helpText && <p className="text-xs text-gray-500 mt-1">{helpText}</p>}
-    </div>
-  );
-}
+import { formatCurrency, CurrencyInput } from './fields';
 
 export default function AssetsTab() {
   const assets = usePlanStore((s) => s.plan.assets);
   const updateAssets = usePlanStore((s) => s.updateAssets);
 
+  // otherAssets is deliberately excluded: the engine does not simulate it (D8)
   const totalAssets =
     assets.taxableBrokerage +
     assets.traditional401k +
     assets.traditionalIRA +
     assets.rothIRA +
     assets.hsa +
-    assets.cashSavings +
-    assets.otherAssets;
+    assets.cashSavings;
 
   return (
     <div className="space-y-6">
@@ -60,6 +25,11 @@ export default function AssetsTab() {
           <div>
             <p className="text-sm text-blue-700 font-medium">Total Assets</p>
             <p className="text-2xl font-bold text-blue-900">${formatCurrency(totalAssets)}</p>
+            {assets.otherAssets > 0 && (
+              <p className="text-xs text-blue-700 mt-1">
+                + ${formatCurrency(assets.otherAssets)} other assets (not included in projections)
+              </p>
+            )}
           </div>
           <Wallet className="w-8 h-8 text-blue-400" />
         </div>
@@ -158,7 +128,7 @@ export default function AssetsTab() {
             label="Other Assets"
             value={assets.otherAssets}
             onChange={(v) => updateAssets({ otherAssets: v })}
-            helpText="Rental properties, crypto, etc."
+            helpText="Rental properties, crypto, etc. — not included in projections"
           />
         </div>
 

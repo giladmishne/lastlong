@@ -4,14 +4,7 @@ import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import type { IncomeChange } from '../../engine/types';
 import { DollarSign, TrendingUp, Plus, Trash2, Briefcase } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
+import { formatCurrency, parseCurrency, PercentInput } from './fields';
 
 export default function IncomeTab() {
   const income = usePlanStore((s) => s.plan.income);
@@ -21,8 +14,8 @@ export default function IncomeTab() {
   const updateAssumptions = usePlanStore((s) => s.updateAssumptions);
 
   const hasSpouse = personal.spouseAge !== null;
-  const [autoCalcSS, setAutoCalcSS] = useState(income.estimatedSSBenefit === null);
-  const [autoCalcSpouseSS, setAutoCalcSpouseSS] = useState(income.spouseSSBenefit === null);
+  const autoCalcSS = income.estimatedSSBenefit === null;
+  const autoCalcSpouseSS = income.spouseSSBenefit === null;
 
   // Income change form
   const [changeAge, setChangeAge] = useState(personal.age + 5);
@@ -77,28 +70,16 @@ export default function IncomeTab() {
           </div>
 
           {/* Your Raise */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Annual Raise</label>
-            <div className="relative">
-              <input
-                type="number"
-                min={0}
-                max={20}
-                step={0.5}
-                value={parseFloat((income.annualRaisePercent * 100).toFixed(1))}
-                onChange={(e) => {
-                  updateIncome({ annualRaisePercent: Number(e.target.value) / 100 });
-                }}
-                onBlur={(e) => {
-                  const v = Math.max(0, Math.min(20, Number(e.target.value)));
-                  updateIncome({ annualRaisePercent: v / 100 });
-                }}
-                className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1">Expected annual salary growth</p>
-          </div>
+          <PercentInput
+            label="Annual Raise"
+            value={income.annualRaisePercent}
+            onChange={(v) => updateIncome({ annualRaisePercent: v })}
+            min={0}
+            max={20}
+            step={0.5}
+            decimals={1}
+            helpText="Expected annual salary growth"
+          />
 
           {/* Spouse Income (conditional) */}
           {hasSpouse && (
@@ -120,27 +101,15 @@ export default function IncomeTab() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Spouse Annual Raise</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    max={20}
-                    step={0.5}
-                    value={parseFloat((income.spouseAnnualRaisePercent * 100).toFixed(1))}
-                    onChange={(e) => {
-                      updateIncome({ spouseAnnualRaisePercent: Number(e.target.value) / 100 });
-                    }}
-                    onBlur={(e) => {
-                      const v = Math.max(0, Math.min(20, Number(e.target.value)));
-                      updateIncome({ spouseAnnualRaisePercent: v / 100 });
-                    }}
-                    className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
-                </div>
-              </div>
+              <PercentInput
+                label="Spouse Annual Raise"
+                value={income.spouseAnnualRaisePercent}
+                onChange={(v) => updateIncome({ spouseAnnualRaisePercent: v })}
+                min={0}
+                max={20}
+                step={0.5}
+                decimals={1}
+              />
             </>
           )}
         </div>
@@ -277,14 +246,9 @@ export default function IncomeTab() {
                 <input
                   type="checkbox"
                   checked={autoCalcSS}
-                  onChange={(e) => {
-                    setAutoCalcSS(e.target.checked);
-                    if (e.target.checked) {
-                      updateIncome({ estimatedSSBenefit: null });
-                    } else {
-                      updateIncome({ estimatedSSBenefit: 2500 });
-                    }
-                  }}
+                  onChange={(e) =>
+                    updateIncome({ estimatedSSBenefit: e.target.checked ? null : 2500 })
+                  }
                   className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                 />
                 Auto-calculate
@@ -341,14 +305,9 @@ export default function IncomeTab() {
                     <input
                       type="checkbox"
                       checked={autoCalcSpouseSS}
-                      onChange={(e) => {
-                        setAutoCalcSpouseSS(e.target.checked);
-                        if (e.target.checked) {
-                          updateIncome({ spouseSSBenefit: null });
-                        } else {
-                          updateIncome({ spouseSSBenefit: 2000 });
-                        }
-                      }}
+                      onChange={(e) =>
+                        updateIncome({ spouseSSBenefit: e.target.checked ? null : 2000 })
+                      }
                       className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                     />
                     Auto-calculate

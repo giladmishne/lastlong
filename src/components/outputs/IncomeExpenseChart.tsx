@@ -14,28 +14,8 @@ import {
 } from 'recharts';
 import { BarChart3 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (Math.abs(value) >= 1_000) {
-    return `$${Math.round(value / 1_000)}k`;
-  }
-  return `$${Math.round(value)}`;
-}
-
-function fmtFull(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+import { fmtCompact, fmtFull } from './format';
+import { extractEventMarkers } from './event-markers';
 
 // ---------------------------------------------------------------------------
 // Colors
@@ -173,8 +153,10 @@ export default function IncomeExpenseChart() {
     if (!result) return { chartData: [], eventLines: [], bgColors: [] as string[] };
 
     const data = result.projections.map((yr, idx) => {
+      // Education uses the out-of-pocket amount (after 529 coverage) so the
+      // stack matches what the engine's ledger actually deducts.
       const otherExpenses =
-        yr.childEducation + yr.childSupport + yr.oneOffExpenses + yr.stressEventCosts;
+        yr.educationFromPocket + yr.childSupport + yr.oneOffExpenses + yr.stressEventCosts;
       const prevBalance = idx > 0 ? result.projections[idx - 1].portfolioEnd : yr.portfolioStart;
       const portfolioChange = yr.portfolioEnd - prevBalance;
       const changePct = prevBalance > 0 ? portfolioChange / prevBalance : 0;
@@ -212,39 +194,13 @@ export default function IncomeExpenseChart() {
     const bgColors = data.map((d) => d.bgColor);
 
     // Collect key life events to annotate
-    const lines: { age: number; label: string; color: string }[] = [];
-    const seenAges = new Set<number>();
-
-    for (const yr of result.projections) {
-      if (seenAges.has(yr.age)) continue;
-      for (const ev of yr.events) {
-        if (seenAges.has(yr.age)) break;
-        if (
-          ev.includes('retired') || ev.includes('Retired') ||
-          ev.includes('Social Security') ||
-          ev.includes('college') || ev.includes('College') ||
-          ev.includes('Recession') || ev.includes('recession') ||
-          ev.includes('AI') || ev.includes('Pandemic') || ev.includes('pandemic') ||
-          ev.includes('Stagflation') || ev.includes('Bear Market') ||
-          ev.includes('Health Crisis') || ev.includes('Housing') ||
-          ev.includes('Inheritance') || ev.includes('inheritance') ||
-          ev.includes('Financial Independence') ||
-          ev.includes('RMD') ||
-          ev.includes('income reduced') || ev.includes('Income changed')
-        ) {
-          const isNegative = ev.includes('reduced') || ev.includes('Recession') ||
-            ev.includes('recession') || ev.includes('AI') || ev.includes('Pandemic') ||
-            ev.includes('Stagflation') || ev.includes('Bear') || ev.includes('Crisis') ||
-            ev.includes('Housing');
-          const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
-            ev.includes('Financial Independence');
-          const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
-          const short = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
-          lines.push({ age: yr.age, label: short, color });
-          seenAges.add(yr.age);
-        }
-      }
-    }
+    const lines: { age: number; label: string; color: string }[] =
+      extractEventMarkers(result.projections).map((m) => ({
+        age: m.age,
+        label: m.label,
+        color: m.color,
+      }));
+    const seenAges = new Set<number>(lines.map((l) => l.age));
 
     for (const se of plan.stressEvents) {
       if (se.enabled && !seenAges.has(se.startAge)) {
@@ -313,7 +269,7 @@ export default function IncomeExpenseChart() {
               }}
             />
             <YAxis
-              tickFormatter={fmtUSD}
+              tickFormatter={(v: number) => fmtCompact(v)}
               tick={{ fontSize: 11, fill: '#6b7280' }}
               width={70}
             />
