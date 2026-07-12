@@ -71,29 +71,36 @@ export default function Home() {
 
   const [urlNotification, setUrlNotification] = useState<string | null>(null);
 
-  // Read plan from URL hash on mount (#plan=<base64>)
+  // On mount: restore the auto-saved plan, then apply a share URL if present
+  // (#plan=<base64>) — a shared link takes precedence over the saved plan.
   useEffect(() => {
-    try {
-      const hash = window.location.hash;
-      if (!hash.startsWith('#plan=')) return;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
 
-      const encoded = hash.slice('#plan='.length);
-      const json = decodeURIComponent(atob(encoded));
-      importPlanFromJSON(json);
+    const loadFromHash = () => {
+      try {
+        const hash = window.location.hash;
+        if (!hash.startsWith('#plan=')) return;
 
-      // Clear the hash so it does not persist on reload after editing
-      window.history.replaceState(null, '', window.location.pathname);
+        const encoded = hash.slice('#plan='.length);
+        const json = decodeURIComponent(atob(encoded));
+        importPlanFromJSON(json);
 
-      // Show notification briefly, deferred to avoid synchronous setState in effect
-      const showTimer = setTimeout(() => setUrlNotification('Plan loaded from shared URL'), 0);
-      const hideTimer = setTimeout(() => setUrlNotification(null), 4000);
-      return () => {
-        clearTimeout(showTimer);
-        clearTimeout(hideTimer);
-      };
-    } catch (err) {
-      console.error('Failed to load plan from URL hash:', err);
-    }
+        // Clear the hash so it does not persist on reload after editing
+        window.history.replaceState(null, '', window.location.pathname);
+
+        // Show notification briefly, deferred to avoid synchronous setState in effect
+        timers.push(setTimeout(() => setUrlNotification('Plan loaded from shared URL'), 0));
+        timers.push(setTimeout(() => setUrlNotification(null), 4000));
+      } catch (err) {
+        console.error('Failed to load plan from URL hash:', err);
+      }
+    };
+
+    // Rehydration is skipped at store creation (skipHydration) to avoid a
+    // hydration mismatch with the prerendered default-state HTML.
+    Promise.resolve(usePlanStore.persist.rehydrate()).then(loadFromHash);
+
+    return () => timers.forEach(clearTimeout);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
