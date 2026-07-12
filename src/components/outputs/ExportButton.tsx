@@ -10,22 +10,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function fmtPct(value: number): string {
-  return `${(value * 100).toFixed(1)}%`;
-}
+import { fmtFull, fmtPct } from './format';
 
 // ---------------------------------------------------------------------------
 // CSV generation
@@ -102,7 +87,9 @@ function generateCSV(
       (yr.effectiveTaxRate * 100).toFixed(1) + '%',
       yr.portfolioEnd,
       yr.portfolioEndReal,
-      `"${yr.events.join('; ')}"`,
+      // Quote the events field and escape embedded double quotes (event text
+      // can contain user-provided names)
+      `"${yr.events.join('; ').replace(/"/g, '""')}"`,
     ].join(','),
   );
 
@@ -131,21 +118,21 @@ function generateSummary(
     `Success Rate: ${fmtPct(result.successRate)}`,
     '',
     '-- Key Metrics --',
-    `Current Net Worth: ${fmtUSD(first?.portfolioStart ?? 0)}`,
-    `Portfolio at Retirement: ${fmtUSD(retYear?.portfolioStart ?? 0)}`,
-    `Median Ending Portfolio: ${fmtUSD(result.medianEndingPortfolio)}`,
-    `10th Percentile: ${fmtUSD(result.percentile10Portfolio)}`,
-    `90th Percentile: ${fmtUSD(result.percentile90Portfolio)}`,
+    `Current Net Worth: ${fmtFull(first?.portfolioStart ?? 0)}`,
+    `Portfolio at Retirement: ${fmtFull(retYear?.portfolioStart ?? 0)}`,
+    `Median Ending Portfolio: ${fmtFull(result.medianEndingPortfolio)}`,
+    `10th Percentile: ${fmtFull(result.percentile10Portfolio)}`,
+    `90th Percentile: ${fmtFull(result.percentile90Portfolio)}`,
     '',
     '-- Income --',
-    `Earned Income: ${fmtUSD(plan.income.earnedIncome)}/yr`,
+    `Earned Income: ${fmtFull(plan.income.earnedIncome)}/yr`,
     plan.income.spouseEarnedIncome > 0
-      ? `Spouse Income: ${fmtUSD(plan.income.spouseEarnedIncome)}/yr`
+      ? `Spouse Income: ${fmtFull(plan.income.spouseEarnedIncome)}/yr`
       : null,
     `SS Claiming Age: ${plan.income.socialSecurityAge}`,
     '',
     '-- Expenses --',
-    `Annual Expenses: ${fmtUSD(plan.expenses.totalAnnual)}`,
+    `Annual Expenses: ${fmtFull(plan.expenses.totalAnnual)}`,
     `Retirement Spending: ${plan.expenses.retirementSpendingPercent}% of current`,
     '',
     '-- Assumptions --',
@@ -295,39 +282,6 @@ export default function ExportButton() {
       setTimeout(() => setShareDone(false), 2000);
     }
   }, [plan]);
-
-  // -- No results: only share link is available --
-  if (!result) {
-    return (
-      <div className="flex flex-wrap gap-3">
-        <ActionButton
-          icon={<Download className="h-4 w-4" />}
-          label="Export PDF"
-          onClick={handleExportPDF}
-          disabled
-        />
-        <ActionButton
-          icon={<FileSpreadsheet className="h-4 w-4" />}
-          label="Export CSV"
-          onClick={handleExportCSV}
-          disabled
-        />
-        <ActionButton
-          icon={<Copy className="h-4 w-4" />}
-          label="Copy Summary"
-          onClick={handleCopySummary}
-          disabled
-        />
-        <ActionButton
-          icon={<Link2 className="h-4 w-4" />}
-          label="Copy Link"
-          onClick={handleShareLink}
-          done={shareDone}
-          title="Copies a URL that encodes all your current inputs"
-        />
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-wrap gap-3">

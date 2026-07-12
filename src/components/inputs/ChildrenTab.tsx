@@ -4,14 +4,7 @@ import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import type { Child } from '../../engine/types';
 import { Baby, Plus, Trash2, ChevronDown, ChevronUp, GraduationCap } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
+import { formatCurrency, CurrencyInput } from './fields';
 
 const COLLEGE_TYPES: { value: Child['collegeType']; label: string; annualCost: number }[] = [
   { value: 'inStatePublic', label: 'In-State Public', annualCost: 28000 },
@@ -34,34 +27,6 @@ function estimateLaunchCost(child: Child): number {
     child.weddingHelp +
     child.downPaymentHelp;
   return college + support;
-}
-
-function CurrencyInput({
-  label,
-  value,
-  onChange,
-  helpText,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  helpText?: string;
-}) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
-      <div className="relative">
-        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-        <input
-          type="text"
-          value={formatCurrency(value)}
-          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
-          className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-        />
-      </div>
-      {helpText && <p className="text-xs text-gray-500 mt-1">{helpText}</p>}
-    </div>
-  );
 }
 
 function ChildCard({ child, index }: { child: Child; index: number }) {
@@ -286,7 +251,8 @@ export default function ChildrenTab() {
   const addChild = usePlanStore((s) => s.addChild);
 
   function handleAddChild() {
-    const newChild: Child = {
+    // The store assigns the id on insert.
+    const newChild: Omit<Child, 'id'> = {
       name: '',
       age: 5,
       collegeType: 'inStatePublic',
@@ -335,7 +301,7 @@ export default function ChildrenTab() {
       ) : (
         <>
           {children.map((child, idx) => (
-            <ChildCard key={idx} child={child} index={idx} />
+            <ChildCard key={child.id} child={child} index={idx} />
           ))}
 
           {/* Total Summary */}

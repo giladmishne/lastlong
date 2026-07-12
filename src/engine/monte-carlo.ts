@@ -111,14 +111,48 @@ export function portfolioReturn(
 // Monte Carlo Parameters
 // ---------------------------------------------------------------------------
 
+// D1: per-trial withdrawal strategy. Balance-dependent strategies must be
+// computed from each trial's OWN balance, so the deterministic run supplies
+// per-year non-discretionary net flows and each trial computes its own
+// discretionary spend. Taxes inside trials are approximated by the
+// deterministic year's tax (baked into nonDiscretionaryNetFlow).
+export interface MonteCarloStrategyParams {
+  type: 'percentOfPortfolio' | 'guardrails' | 'vpw';
+  /** 0-based year index of the first retirement year; the strategy applies from here. */
+  startYearIdx: number;
+  /** Withdrawal rate as a DECIMAL fraction (0.04 = 4%); used by percentOfPortfolio. */
+  withdrawalRate: number;
+  /**
+   * Deterministic discretionary living expenses per year (nominal $, 0 before
+   * retirement). Guardrails spends this baseline in its first retirement year.
+   */
+  discretionaryBaseline: number[];
+  /**
+   * Per-year net flow EXCLUDING discretionary spending (all income − fixed
+   * expenses − taxes ± contributions/lump sums, from the deterministic run).
+   * Positive = net contribution. Each trial's cash flow for a strategy year is
+   * nonDiscretionaryNetFlow[y] − (trial's own discretionary spend).
+   */
+  nonDiscretionaryNetFlow: number[];
+  /**
+   * Year-over-year inflation factor (1 + that year's stress-aware inflation
+   * from the deterministic price index); used by guardrails.
+   */
+  inflationFactors: number[];
+  /** Per-year VPW annuity factor (0 before retirement); used by vpw. */
+  vpwFactors?: number[];
+}
+
 export interface MonteCarloParams {
   // Simulation
   numTrials: number;
   numYears: number;
   seed: number;
 
-  // Returns
-  stockMean: number; // expected nominal annual return, e.g. 0.10
+  // Returns. Convention matches the deterministic path: stockMean is the
+  // expected STOCK return (nominalReturnRate), blended with bondMean by
+  // stockAllocation.
+  stockMean: number; // expected nominal annual stock return, e.g. 0.10
   stockVol: number; // standard deviation, e.g. 0.17
   bondMean: number; // e.g. 0.04
   bondVol: number; // e.g. 0.06
@@ -129,11 +163,14 @@ export interface MonteCarloParams {
   initialPortfolio: number;
 
   // Annual cash flows (positive = contribution, negative = withdrawal)
-  // Array of length numYears, or a function that returns the amount for each year
+  // Array of length numYears, or a function receiving the year index and the
+  // START-of-year balance (cash flows apply before growth)
   annualCashFlows: number[] | ((year: number, portfolioBalance: number) => number);
 
-  // Optional: inflation rate for tracking real values
-  inflationRate?: number;
+  // D1: withdrawal strategy computed per trial. When set, years >=
+  // startYearIdx ignore annualCashFlows and derive the flow from the trial's
+  // own balance. Omit for 'constant' (precomputed annualCashFlows apply).
+  strategy?: MonteCarloStrategyParams;
 }
 
 // ---------------------------------------------------------------------------
@@ -142,9 +179,11 @@ export interface MonteCarloParams {
 
 export interface MonteCarloTrialResult {
   portfolioByYear: number[]; // portfolio balance at end of each year
-  ruinYear: number | null; // year portfolio hit 0, or null
+  ruinYear: number | null; // 0-based year index the portfolio first hit 0, or null
 }
 
+// All `year` values below are 0-based year indexes (0 = first simulated
+// year); callers map them to calendar years.
 export interface MonteCarloSummary {
   successRate: number; // fraction of trials that didn't ruin
   percentilesByYear: {
@@ -174,6 +213,11 @@ function runSingleTrial(
   const portfolioByYear: number[] = new Array(params.numYears);
   let balance = params.initialPortfolio;
   let ruinYear: number | null = null;
+  const strategy = params.strategy;
+
+  // Guardrails per-trial state (scalars only — the hot loop stays allocation-free)
+  let guardrailsDiscretionary = 0;
+  let guardrailsInitialWR = 0;
 
   for (let year = 0; year < params.numYears; year++) {
     // Generate correlated returns
@@ -189,24 +233,65 @@ function runSingleTrial(
     // Portfolio return based on allocation
     const returnRate = portfolioReturn(stockReturn, bondReturn, params.stockAllocation);
 
-    // Apply return to portfolio
-    balance *= 1 + returnRate;
+    // Cash flow for the year. D1: balance-dependent withdrawal strategies
+    // compute the discretionary spend from THIS trial's start-of-year
+    // balance; otherwise use the precomputed deterministic cash flows.
+    let cashFlow: number;
+    if (strategy && year >= strategy.startYearIdx) {
+      let discretionary: number;
+      if (strategy.type === 'percentOfPortfolio') {
+        discretionary = strategy.withdrawalRate * balance;
+      } else if (strategy.type === 'vpw') {
+        discretionary = balance * (strategy.vpwFactors?.[year] ?? 0);
+      } else {
+        // guardrails (simplified Guyton-Klinger): spend the deterministic
+        // baseline in the first retirement year and record the initial
+        // withdrawal rate; afterwards inflation-adjust the prior year's
+        // discretionary, cutting 10% when the would-be withdrawal rate
+        // exceeds 1.2x the initial rate and raising 10% below 0.8x.
+        if (year === strategy.startYearIdx) {
+          discretionary = strategy.discretionaryBaseline[year];
+          const withdrawalNeed = Math.max(
+            discretionary - strategy.nonDiscretionaryNetFlow[year],
+            0,
+          );
+          guardrailsInitialWR = balance > 0 ? withdrawalNeed / balance : 0;
+        } else {
+          const candidate = guardrailsDiscretionary * strategy.inflationFactors[year];
+          const withdrawalNeed = Math.max(
+            candidate - strategy.nonDiscretionaryNetFlow[year],
+            0,
+          );
+          const currentWR = balance > 0 ? withdrawalNeed / balance : Infinity;
+          discretionary = candidate;
+          if (guardrailsInitialWR > 0) {
+            if (currentWR > guardrailsInitialWR * 1.2) discretionary = candidate * 0.9;
+            else if (currentWR < guardrailsInitialWR * 0.8) discretionary = candidate * 1.1;
+          }
+        }
+        guardrailsDiscretionary = discretionary;
+      }
+      cashFlow = strategy.nonDiscretionaryNetFlow[year] - discretionary;
+    } else {
+      cashFlow =
+        typeof params.annualCashFlows === 'function'
+          ? params.annualCashFlows(year, balance)
+          : (params.annualCashFlows[year] ?? 0);
+    }
 
-    // Apply cash flows
-    const cashFlow =
-      typeof params.annualCashFlows === 'function'
-        ? params.annualCashFlows(year, balance)
-        : (params.annualCashFlows[year] ?? 0);
-
+    // Apply cash flows BEFORE growth, matching the deterministic path
+    // (contributions/withdrawals happen during the year, then returns apply)
     balance += cashFlow;
 
-    // Check for ruin
-    if (balance <= 0 && ruinYear === null) {
-      ruinYear = year;
+    // Check for ruin (first year the balance can't cover the net outflow)
+    if (balance <= 0) {
+      if (ruinYear === null) ruinYear = year;
       balance = 0;
     }
 
-    portfolioByYear[year] = Math.max(balance, 0);
+    balance *= 1 + returnRate;
+
+    portfolioByYear[year] = balance;
   }
 
   return { portfolioByYear, ruinYear };
@@ -251,7 +336,8 @@ export function runMonteCarloSimulation(params: MonteCarloParams): MonteCarloSum
     }
   }
 
-  // Calculate percentiles for each year
+  // Calculate percentiles for each year (0-based year index, consistent with
+  // failureYearDistribution; callers map indexes to calendar years)
   const percentilesByYear: MonteCarloSummary['percentilesByYear'] = [];
 
   for (let y = 0; y < numYears; y++) {
@@ -259,7 +345,7 @@ export function runMonteCarloSimulation(params: MonteCarloParams): MonteCarloSum
     const sorted = yearlyBalances[y].slice().sort();
 
     percentilesByYear.push({
-      year: y + 1,
+      year: y,
       p10: getPercentile(sorted, 0.10),
       p25: getPercentile(sorted, 0.25),
       p50: getPercentile(sorted, 0.50),

@@ -1,45 +1,46 @@
 // ============================================================================
 // College Cost Estimates (2025)
-// Sources: College Board "Trends in College Pricing and Student Aid 2024"
-//          National Center for Education Statistics (NCES)
+// Full cost of attendance (tuition & fees + room, board, and other expenses),
+// derived from College Board "Trends in College Pricing and Student Aid 2024"
+// and NCES figures, rounded for planning.
+//
+// src/data/ is the single source of truth for these tables. They are consumed
+// by src/engine and src/components — do not redefine these values elsewhere.
 // ============================================================================
 
 export interface CollegeCostBreakdown {
   tuitionAndFees: number;
+  // Room & board plus books, supplies, transportation, and personal expenses
+  // (the balance of full cost of attendance).
   roomAndBoard: number;
-  total: number;
+  total: number; // full cost of attendance (computed, never hardcoded)
 }
 
-export type CollegeType = 'inStatePublic' | 'outOfStatePublic' | 'private';
+// Matches Child['collegeType'] in src/engine/types.ts.
+export type CollegeType = 'inStatePublic' | 'outOfStatePublic' | 'private' | 'none';
 
-export const COLLEGE_COSTS: Record<CollegeType, CollegeCostBreakdown> & {
-  educationInflation: number;
-} = {
-  inStatePublic: {
-    tuitionAndFees: 11260,
-    roomAndBoard: 12770,
-    total: 24030,
-  },
-  outOfStatePublic: {
-    tuitionAndFees: 29150,
-    roomAndBoard: 12770,
-    total: 41920,
-  },
-  private: {
-    tuitionAndFees: 43350,
-    roomAndBoard: 16120,
-    total: 59470,
-  },
-  educationInflation: 0.04, // 4% annual increase
+function costBreakdown(tuitionAndFees: number, roomAndBoard: number): CollegeCostBreakdown {
+  return { tuitionAndFees, roomAndBoard, total: tuitionAndFees + roomAndBoard };
+}
+
+// Annual full cost of attendance, in today's dollars.
+export const COLLEGE_COSTS: Record<CollegeType, CollegeCostBreakdown> = {
+  inStatePublic: costBreakdown(11500, 16500), // total 28,000
+  outOfStatePublic: costBreakdown(29500, 16500), // total 46,000
+  private: costBreakdown(44000, 18000), // total 62,000
+  none: costBreakdown(0, 0),
 };
+
+// Education-specific cost inflation (historically outpaces CPI).
+export const EDUCATION_INFLATION = 0.04; // 4% annual increase
 
 /**
  * Estimate total 4-year college cost given current child age and college type.
- * Inflates costs to the year the child starts college (assumed age 18).
+ * Inflates full cost of attendance to the years the child attends college
+ * (assumed to start at age 18).
  *
  * @param childAge - Current age of the child
  * @param collegeType - Type of college
- * @param currentYear - Current year (for reference, not strictly needed since we use years-until)
  * @returns Object with per-year and total 4-year costs in future dollars
  */
 export function estimateCollegeCost(
@@ -52,7 +53,6 @@ export function estimateCollegeCost(
 } {
   const yearsUntilCollege = Math.max(0, 18 - childAge);
   const baseCost = COLLEGE_COSTS[collegeType].total;
-  const inflation = COLLEGE_COSTS.educationInflation;
 
   // Cost inflated to each year of college
   const yearByYear: number[] = [];
@@ -60,7 +60,7 @@ export function estimateCollegeCost(
 
   for (let year = 0; year < 4; year++) {
     const yearsFromNow = yearsUntilCollege + year;
-    const inflatedCost = baseCost * Math.pow(1 + inflation, yearsFromNow);
+    const inflatedCost = baseCost * Math.pow(1 + EDUCATION_INFLATION, yearsFromNow);
     yearByYear.push(Math.round(inflatedCost));
     total += inflatedCost;
   }
@@ -128,14 +128,24 @@ export function calculateMonthly529Contribution(
   return Math.round(gap / factor);
 }
 
+interface GradProgramCost {
+  annual: number;
+  years: number;
+  total: number;
+}
+
+function gradProgram(annual: number, years: number): GradProgramCost {
+  return { annual, years, total: annual * years };
+}
+
 /**
  * Graduate school annual cost estimates (rough benchmarks).
- * These are total cost of attendance (tuition + living).
+ * These are full cost of attendance (tuition + living); totals are computed.
  */
 export const GRAD_SCHOOL_COSTS = {
-  mba: { annual: 80000, years: 2, total: 160000 },
-  law: { annual: 65000, years: 3, total: 195000 },
-  medical: { annual: 70000, years: 4, total: 280000 },
-  masters: { annual: 45000, years: 2, total: 90000 },
-  phd: { annual: 0, years: 5, total: 0 }, // typically funded
+  mba: gradProgram(80000, 2),
+  law: gradProgram(65000, 3),
+  medical: gradProgram(70000, 4),
+  masters: gradProgram(45000, 2),
+  phd: gradProgram(0, 5), // typically funded
 };

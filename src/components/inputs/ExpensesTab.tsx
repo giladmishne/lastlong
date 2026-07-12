@@ -4,18 +4,19 @@ import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import type { ExpenseCategory } from '../../engine/types';
 import { Receipt, Plus, Trash2, Edit2, Check, X } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
+import { formatCurrency, parseCurrency } from './fields';
 
 function formatCompact(n: number): string {
   if (n >= 1000) return `$${Math.round(n / 1000)}k`;
   return `$${n}`;
+}
+
+// Mirrors the engine's skip check in projection.ts: these categories are
+// ignored there because healthcare costs (ACA/Medicare premiums, healthcare
+// inflation) are modeled separately from the Assumptions inputs.
+function isHealthcareCategory(name: string): boolean {
+  const n = name.toLowerCase();
+  return n.includes('healthcare') || n.includes('health care');
 }
 
 // Annual ranges: [LCOL, HCOL] for common expense categories
@@ -52,7 +53,7 @@ export default function ExpensesTab() {
   const [editAmount, setEditAmount] = useState('');
   const [newName, setNewName] = useState('');
   const [newAmount, setNewAmount] = useState('');
-  const [useOverride, setUseOverride] = useState(expenses.retirementSpendingOverride !== null);
+  const useOverride = expenses.retirementSpendingOverride !== null;
 
   const totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
 
@@ -66,6 +67,11 @@ export default function ExpensesTab() {
     const updated = expenses.categories.filter((_, i) => i !== idx);
     const newTotal = updated.reduce((sum, c) => sum + c.annual, 0);
     updateExpenses({ categories: updated, totalAnnual: newTotal });
+    // Keep the in-progress edit pointing at the same row after indices shift
+    if (editIdx !== null) {
+      if (idx === editIdx) setEditIdx(null);
+      else if (idx < editIdx) setEditIdx(editIdx - 1);
+    }
   }
 
   function addCategory() {
@@ -122,7 +128,7 @@ export default function ExpensesTab() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               {expenses.categories.map((cat, idx) => (
-                <tr key={idx} className="hover:bg-gray-50">
+                <tr key={cat.name} className="hover:bg-gray-50">
                   {editIdx === idx ? (
                     <>
                       <td className="px-4 py-2">
@@ -173,7 +179,14 @@ export default function ExpensesTab() {
                     </>
                   ) : (
                     <>
-                      <td className="px-4 py-2 text-gray-800">{cat.name}</td>
+                      <td className="px-4 py-2 text-gray-800">
+                        {cat.name}
+                        {isHealthcareCategory(cat.name) && (
+                          <span className="block text-xs text-gray-400">
+                            Modeled separately &mdash; see Assumptions
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-right font-mono text-gray-800">
                         ${formatCurrency(cat.annual)}
                       </td>
@@ -186,22 +199,24 @@ export default function ExpensesTab() {
                           : '—'}
                       </td>
                       <td className="px-2 py-2 text-right">
-                        <div className="flex gap-1 justify-end">
-                          <button
-                            type="button"
-                            onClick={() => startEdit(idx)}
-                            className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeCategory(idx)}
-                            className="p-1 text-gray-400 hover:text-red-600 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        {!isHealthcareCategory(cat.name) && (
+                          <div className="flex gap-1 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => startEdit(idx)}
+                              className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeCategory(idx)}
+                              className="p-1 text-gray-400 hover:text-red-600 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </>
                   )}
@@ -276,10 +291,7 @@ export default function ExpensesTab() {
                 type="radio"
                 name="retirementSpending"
                 checked={!useOverride}
-                onChange={() => {
-                  setUseOverride(false);
-                  updateExpenses({ retirementSpendingOverride: null });
-                }}
+                onChange={() => updateExpenses({ retirementSpendingOverride: null })}
                 className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
               />
               <span className="text-sm text-gray-700">Percentage of current spending</span>
@@ -289,10 +301,9 @@ export default function ExpensesTab() {
                 type="radio"
                 name="retirementSpending"
                 checked={useOverride}
-                onChange={() => {
-                  setUseOverride(true);
-                  updateExpenses({ retirementSpendingOverride: Math.round(totalAnnual * 0.85) });
-                }}
+                onChange={() =>
+                  updateExpenses({ retirementSpendingOverride: Math.round(totalAnnual * 0.85) })
+                }
                 className="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
               />
               <span className="text-sm text-gray-700">Specific dollar amount</span>
@@ -327,7 +338,7 @@ export default function ExpensesTab() {
           ) : (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Annual Retirement Spending
+                Annual Retirement Spending (excluding healthcare)
               </label>
               <div className="relative max-w-xs">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
@@ -346,7 +357,7 @@ export default function ExpensesTab() {
               </div>
               <p className="text-xs text-gray-500 mt-1">
                 That&apos;s {totalAnnual > 0 ? Math.round(((expenses.retirementSpendingOverride ?? 0) / totalAnnual) * 100) : 0}%
-                of current spending
+                of current spending. Modeled healthcare costs are added on top.
               </p>
             </div>
           )}

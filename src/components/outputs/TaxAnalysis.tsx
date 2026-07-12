@@ -16,32 +16,7 @@ import {
 import { Receipt, ChevronDown, ChevronUp } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
 import type { YearProjection } from '../../engine/types';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (Math.abs(value) >= 1_000) {
-    return `$${Math.round(value / 1_000)}k`;
-  }
-  return `$${Math.round(value)}`;
-}
-
-function fmtFull(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function fmtPct(value: number): string {
-  return `${(value * 100).toFixed(1)}%`;
-}
+import { fmtCompact, fmtFull, fmtPct } from './format';
 
 // ---------------------------------------------------------------------------
 // Tooltips
@@ -261,7 +236,7 @@ export default function TaxAnalysis() {
               }}
             />
             <YAxis
-              tickFormatter={fmtPct}
+              tickFormatter={(v: number) => fmtPct(v)}
               tick={{ fontSize: 11, fill: '#6b7280' }}
               width={55}
               domain={[0, 'auto']}
@@ -276,13 +251,6 @@ export default function TaxAnalysis() {
               dot={false}
               activeDot={{ r: 4, fill: '#6366f1' }}
             />
-
-            {/* Shade the Roth conversion window */}
-            {rothWindow && (
-              <>
-                {/* We use a reference area approach by adding a subtle band */}
-              </>
-            )}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -309,7 +277,7 @@ export default function TaxAnalysis() {
               }}
             />
             <YAxis
-              tickFormatter={fmtUSD}
+              tickFormatter={(v: number) => fmtCompact(v)}
               tick={{ fontSize: 11, fill: '#6b7280' }}
               width={70}
             />

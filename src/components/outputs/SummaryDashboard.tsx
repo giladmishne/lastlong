@@ -12,28 +12,11 @@ import {
 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
 import type { YearProjection } from '../../engine/types';
+import { fmtCompact, fmtFull } from './format';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function fmt(value: number): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (Math.abs(value) >= 1_000) {
-    return `$${(value / 1_000).toFixed(0)}k`;
-  }
-  return `$${value.toFixed(0)}`;
-}
-
-function fmtFull(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
 
 function scoreColor(rate: number): string {
   if (rate >= 0.8) return 'text-emerald-600';
@@ -269,19 +252,19 @@ export default function SummaryDashboard() {
         <MetricCard
           icon={<Wallet className="h-5 w-5 text-blue-500" />}
           label="Current Net Worth"
-          value={fmt(metrics.currentNetWorth)}
+          value={fmtCompact(metrics.currentNetWorth, 'fixed')}
           sub={fmtFull(metrics.currentNetWorth)}
         />
         <MetricCard
           icon={<PiggyBank className="h-5 w-5 text-emerald-500" />}
           label="Portfolio at Retirement"
-          value={fmt(metrics.portfolioAtRetirement)}
+          value={fmtCompact(metrics.portfolioAtRetirement, 'fixed')}
           sub={fmtFull(metrics.portfolioAtRetirement)}
         />
         <MetricCard
           icon={<DollarSign className="h-5 w-5 text-amber-500" />}
           label="Annual Retirement Income"
-          value={fmt(metrics.retirementIncome)}
+          value={fmtCompact(metrics.retirementIncome, 'fixed')}
           sub={`${fmtFull(metrics.retirementIncome)}/yr`}
         />
         <MetricCard
@@ -293,7 +276,7 @@ export default function SummaryDashboard() {
             )
           }
           label="Median Ending Portfolio"
-          value={fmt(result.medianEndingPortfolio)}
+          value={fmtCompact(result.medianEndingPortfolio, 'fixed')}
           sub={`At age ${metrics.lastAge}`}
         />
       </div>

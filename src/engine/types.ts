@@ -18,6 +18,7 @@ export interface PersonalInfo {
 }
 
 export interface Child {
+  id: string;
   name: string;
   age: number;
   collegeType: 'inStatePublic' | 'outOfStatePublic' | 'private' | 'none';
@@ -34,7 +35,9 @@ export interface Child {
 export interface IncomeInfo {
   earnedIncome: number;
   spouseEarnedIncome: number;
+  /** Annual raise as a DECIMAL fraction (0.03 = 3%), not a whole-number percent. */
   annualRaisePercent: number;
+  /** Spouse's annual raise as a DECIMAL fraction (0.03 = 3%), not a whole-number percent. */
   spouseAnnualRaisePercent: number;
   // Planned income changes
   incomeChanges: IncomeChange[];
@@ -139,6 +142,8 @@ export interface Inheritance {
 
 export interface StressEvent {
   id: string;
+  /** Key into STRESS_EVENT_PRESETS for preset-derived events; absent for custom events. */
+  presetKey?: string;
   type:
     | 'recession'
     | 'jobLoss'
@@ -172,16 +177,19 @@ export interface Assumptions {
   conservativeReturnRate: number; // default 0.05
   inflationRate: number; // default 0.03
   healthcareInflationRate: number; // default 0.055
-  stockAllocation: number; // 0-1
-  bondAllocation: number; // computed as 1 - stockAllocation
+  stockAllocation: number; // 0-1; bond allocation is 1 - stockAllocation
   withdrawalStrategy: 'constant' | 'percentOfPortfolio' | 'guardrails' | 'vpw';
   withdrawalRate: number; // default 0.04
-  simulationMethod: 'fixed' | 'monteCarlo' | 'historical' | 'both';
+  simulationMethod: 'fixed' | 'monteCarlo';
   monteCarloTrials: number; // default 10000
   targetRetirementAge: number;
   useConservativeReturns: boolean;
   // Glide path
   useGlidePath: boolean;
+  /**
+   * @deprecated Ignored by the engine — the glide path now starts from
+   * `stockAllocation` to avoid an allocation jump at retirement.
+   */
   glidPathStartStocks: number;
   glidePathEndStocks: number;
   glidePathYears: number;
@@ -228,6 +236,8 @@ export interface YearProjection {
   housing: number;
   healthcare: number;
   childEducation: number;
+  /** Out-of-pocket education actually paid from cash flow after 529 coverage (nominal). */
+  educationFromPocket: number;
   childSupport: number;
   oneOffExpenses: number;
   stressEventCosts: number;
@@ -247,9 +257,13 @@ export interface YearProjection {
   portfolioStart: number;
   portfolioGrowth: number;
   portfolioWithdrawals: number;
-  portfolioContributions: number;
+  portfolioContributions: number; // planned contributions + surplus redeposited into taxable
+  /** Lump sums deposited into the taxable account this year (inheritance + downsize proceeds). */
+  lumpSumAdditions: number;
   portfolioEnd: number;
   // In today's dollars
+  /** Cumulative stress-aware price index for this year (1.0 = simulation start; unrounded). */
+  priceIndex: number;
   portfolioEndReal: number;
   totalExpensesReal: number;
   totalIncomeReal: number;

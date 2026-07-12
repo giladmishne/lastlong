@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePlanStore } from '../store/plan-store';
 import PersonalTab from '../components/inputs/PersonalTab';
 import IncomeTab from '../components/inputs/IncomeTab';
@@ -12,12 +13,24 @@ import EventsTab from '../components/inputs/EventsTab';
 import AssumptionsTab from '../components/inputs/AssumptionsTab';
 import SummaryDashboard from '../components/outputs/SummaryDashboard';
 import ProjectionTable from '../components/outputs/ProjectionTable';
-import PortfolioChart from '../components/outputs/PortfolioChart';
-import IncomeExpenseChart from '../components/outputs/IncomeExpenseChart';
-import TaxAnalysis from '../components/outputs/TaxAnalysis';
 import ScenarioComparison from '../components/outputs/ScenarioComparison';
 import ExportButton from '../components/outputs/ExportButton';
 import InputsSummary from '../components/outputs/InputsSummary';
+
+// The chart components pull in recharts; load them lazily so the library
+// stays out of the initial bundle (they only render after Calculate).
+const ChartSkeleton = () => (
+  <div className="h-[420px] animate-pulse rounded-xl bg-gray-100" />
+);
+const PortfolioChart = dynamic(() => import('../components/outputs/PortfolioChart'), {
+  loading: ChartSkeleton,
+});
+const IncomeExpenseChart = dynamic(() => import('../components/outputs/IncomeExpenseChart'), {
+  loading: ChartSkeleton,
+});
+const TaxAnalysis = dynamic(() => import('../components/outputs/TaxAnalysis'), {
+  loading: ChartSkeleton,
+});
 
 const INPUT_TABS = [
   { id: 'personal', label: 'Personal', icon: '👤' },
@@ -50,6 +63,7 @@ export default function Home() {
   const isCalculating = usePlanStore((s) => s.isCalculating);
   const showResults = usePlanStore((s) => s.showResults);
   const result = usePlanStore((s) => s.result);
+  const calcError = usePlanStore((s) => s.calcError);
   const calculate = usePlanStore((s) => s.calculate);
   const setShowResults = usePlanStore((s) => s.setShowResults);
   const resetPlan = usePlanStore((s) => s.resetPlan);
@@ -121,7 +135,7 @@ export default function Home() {
                 </button>
               )}
               <button
-                onClick={() => calculate()}
+                onClick={() => void calculate()}
                 disabled={isCalculating}
                 className="px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
@@ -141,6 +155,15 @@ export default function Home() {
           </div>
         </div>
       </header>
+
+      {/* Calculation error (from either Calculate button) */}
+      {calcError && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+            Calculation failed: {calcError}
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       {showResults && result ? (
@@ -238,15 +261,21 @@ function InputView({
 function CalculateButton() {
   const calculate = usePlanStore((s) => s.calculate);
   const isCalculating = usePlanStore((s) => s.isCalculating);
+  const calcError = usePlanStore((s) => s.calcError);
 
   return (
-    <button
-      onClick={() => calculate()}
-      disabled={isCalculating}
-      className="px-6 py-2.5 bg-green-600 text-white text-sm font-semibold rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
-    >
-      {isCalculating ? 'Running Simulation...' : 'Run Simulation'}
-    </button>
+    <div className="flex flex-col items-end gap-1">
+      <button
+        onClick={() => void calculate()}
+        disabled={isCalculating}
+        className="px-6 py-2.5 bg-green-600 text-white text-sm font-semibold rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
+      >
+        {isCalculating ? 'Running Simulation...' : 'Run Simulation'}
+      </button>
+      {calcError && (
+        <p className="text-xs text-red-600">Calculation failed: {calcError}</p>
+      )}
+    </div>
   );
 }
 

@@ -10,10 +10,10 @@ export default function AssumptionsTab() {
   const updateAssumptions = usePlanStore((s) => s.updateAssumptions);
 
   const withdrawalStrategies: { value: Assumptions['withdrawalStrategy']; label: string; desc: string }[] = [
-    { value: 'constant', label: 'Constant Dollar', desc: 'Withdraw a fixed inflation-adjusted amount each year' },
-    { value: 'percentOfPortfolio', label: '% of Portfolio', desc: 'Withdraw a fixed percentage of current balance' },
-    { value: 'guardrails', label: 'Guardrails', desc: 'Adjust spending up/down based on portfolio performance' },
-    { value: 'vpw', label: 'VPW', desc: 'Variable Percentage Withdrawal based on age and balance' },
+    { value: 'constant', label: 'Constant Dollar', desc: 'Spend your modeled retirement expenses, adjusted for inflation each year' },
+    { value: 'percentOfPortfolio', label: '% of Portfolio', desc: 'Discretionary spending = withdrawal rate × each year’s portfolio balance; fixed costs stay as planned' },
+    { value: 'guardrails', label: 'Guardrails', desc: 'Inflation-adjusted spending, cut or raised 10% when your withdrawal rate drifts 20% from its starting level' },
+    { value: 'vpw', label: 'VPW', desc: 'Spend the portfolio down over your remaining years — the spending percentage rises with age' },
   ];
 
   const simulationMethods: { value: Assumptions['simulationMethod']; label: string; desc: string }[] = [
@@ -178,13 +178,9 @@ export default function AssumptionsTab() {
               min={0}
               max={100}
               value={Math.round(assumptions.stockAllocation * 100)}
-              onChange={(e) => {
-                const stocks = Number(e.target.value) / 100;
-                updateAssumptions({
-                  stockAllocation: stocks,
-                  bondAllocation: 1 - stocks,
-                });
-              }}
+              onChange={(e) =>
+                updateAssumptions({ stockAllocation: Number(e.target.value) / 100 })
+              }
               className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
             <div className="flex justify-between text-xs text-gray-400 mt-1">
@@ -229,51 +225,41 @@ export default function AssumptionsTab() {
             </div>
 
             {assumptions.useGlidePath && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 rounded-lg p-4">
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    Start: {Math.round(assumptions.glidPathStartStocks * 100)}% stocks
-                  </label>
-                  <input
-                    type="range"
-                    min={20}
-                    max={100}
-                    value={Math.round(assumptions.glidPathStartStocks * 100)}
-                    onChange={(e) =>
-                      updateAssumptions({ glidPathStartStocks: Number(e.target.value) / 100 })
-                    }
-                    className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    End: {Math.round(assumptions.glidePathEndStocks * 100)}% stocks
-                  </label>
-                  <input
-                    type="range"
-                    min={10}
-                    max={80}
-                    value={Math.round(assumptions.glidePathEndStocks * 100)}
-                    onChange={(e) =>
-                      updateAssumptions({ glidePathEndStocks: Number(e.target.value) / 100 })
-                    }
-                    className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    Over {assumptions.glidePathYears} years
-                  </label>
-                  <input
-                    type="range"
-                    min={5}
-                    max={40}
-                    value={assumptions.glidePathYears}
-                    onChange={(e) =>
-                      updateAssumptions({ glidePathYears: Number(e.target.value) })
-                    }
-                    className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                  />
+              <div className="bg-gray-50 rounded-lg p-4">
+                <p className="text-xs text-gray-500 mb-3">
+                  Starts from your stock allocation above at retirement and glides down to the end allocation.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">
+                      End: {Math.round(assumptions.glidePathEndStocks * 100)}% stocks
+                    </label>
+                    <input
+                      type="range"
+                      min={10}
+                      max={80}
+                      value={Math.round(assumptions.glidePathEndStocks * 100)}
+                      onChange={(e) =>
+                        updateAssumptions({ glidePathEndStocks: Number(e.target.value) / 100 })
+                      }
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">
+                      Over {assumptions.glidePathYears} years
+                    </label>
+                    <input
+                      type="range"
+                      min={5}
+                      max={40}
+                      value={assumptions.glidePathYears}
+                      onChange={(e) =>
+                        updateAssumptions({ glidePathYears: Number(e.target.value) })
+                      }
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -343,7 +329,7 @@ export default function AssumptionsTab() {
           {/* Method */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Simulation Method</label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {simulationMethods.map((method) => (
                 <label
                   key={method.value}
@@ -373,8 +359,7 @@ export default function AssumptionsTab() {
           </div>
 
           {/* Monte Carlo Trials */}
-          {(assumptions.simulationMethod === 'monteCarlo' ||
-            assumptions.simulationMethod === 'both') && (
+          {assumptions.simulationMethod === 'monteCarlo' && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Monte Carlo Trials</label>
               <select

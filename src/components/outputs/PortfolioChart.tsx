@@ -15,28 +15,8 @@ import {
 } from 'recharts';
 import { TrendingUp, ArrowUpDown } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (Math.abs(value) >= 1_000) {
-    return `$${Math.round(value / 1_000)}k`;
-  }
-  return `$${Math.round(value)}`;
-}
-
-function fmtFull(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+import { fmtCompact, fmtFull } from './format';
+import { extractEventMarkers } from './event-markers';
 
 type DollarMode = 'nominal' | 'real';
 
@@ -145,63 +125,38 @@ export default function PortfolioChart() {
     }
 
     const data = result.projections.map((yr) => {
-      // For real mode, scale each account proportionally
-      const ratio = mode === 'real' && yr.portfolioEnd > 0
-        ? yr.portfolioEndReal / yr.portfolioEnd
-        : 1;
+      // Real mode deflates by the year's cumulative price index — applied to
+      // account balances AND MC percentiles so bands and areas share units.
+      const deflator = mode === 'real' ? 1 / yr.priceIndex : 1;
 
       const mcRow = mcByYear.get(yr.year);
 
       return {
         age: yr.age,
         year: yr.year,
-        taxable: Math.max(0, yr.taxableBalance * ratio),
-        traditional: Math.max(0, yr.traditionalBalance * ratio),
-        roth: Math.max(0, yr.rothBalance * ratio),
-        hsa: Math.max(0, yr.hsaBalance * ratio),
-        cash: Math.max(0, yr.cashBalance * ratio),
+        taxable: Math.max(0, yr.taxableBalance * deflator),
+        traditional: Math.max(0, yr.traditionalBalance * deflator),
+        roth: Math.max(0, yr.rothBalance * deflator),
+        hsa: Math.max(0, yr.hsaBalance * deflator),
+        cash: Math.max(0, yr.cashBalance * deflator),
         // MC percentiles
-        p10: mcRow?.p10 ?? undefined,
-        p25: mcRow?.p25 ?? undefined,
-        p50: mcRow?.p50 ?? undefined,
-        p75: mcRow?.p75 ?? undefined,
-        p90: mcRow?.p90 ?? undefined,
+        p10: mcRow ? mcRow.p10 * deflator : undefined,
+        p25: mcRow ? mcRow.p25 * deflator : undefined,
+        p50: mcRow ? mcRow.p50 * deflator : undefined,
+        p75: mcRow ? mcRow.p75 * deflator : undefined,
+        p90: mcRow ? mcRow.p90 * deflator : undefined,
       };
     });
 
-    // Collect event markers
-    const markers: { age: number; label: string; value: number; color: string }[] = [];
-    const seen = new Set<number>();
-    for (const yr of result.projections) {
-      if (seen.has(yr.age)) continue;
-      for (const ev of yr.events) {
-        if (seen.has(yr.age)) break;
-        if (
-          ev.includes('retired') || ev.includes('Retired') ||
-          ev.includes('Social Security') ||
-          ev.includes('college') || ev.includes('College') ||
-          ev.includes('Recession') || ev.includes('recession') ||
-          ev.includes('AI') || ev.includes('Pandemic') || ev.includes('pandemic') ||
-          ev.includes('Stagflation') || ev.includes('Bear Market') ||
-          ev.includes('Health Crisis') || ev.includes('Housing') ||
-          ev.includes('Inheritance') || ev.includes('inheritance') ||
-          ev.includes('Financial Independence') ||
-          ev.includes('RMD') ||
-          ev.includes('income reduced') || ev.includes('Income changed')
-        ) {
-          const val = mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd;
-          const isNegative = ev.includes('reduced') || ev.includes('Recession') ||
-            ev.includes('recession') || ev.includes('AI') || ev.includes('Pandemic') ||
-            ev.includes('Stagflation') || ev.includes('Bear') || ev.includes('Crisis');
-          const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
-            ev.includes('Financial Independence');
-          const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
-          const short = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
-          markers.push({ age: yr.age, label: short, value: val, color });
-          seen.add(yr.age);
-        }
-      }
-    }
+    // Collect event markers (marker dot sits on the portfolio value that year)
+    const markers = extractEventMarkers(result.projections).map((m) => ({
+      age: m.age,
+      label: m.label,
+      color: m.color,
+      value:
+        m.projection.portfolioEnd *
+        (mode === 'real' ? 1 / m.projection.priceIndex : 1),
+    }));
 
     return {
       chartData: data,
@@ -278,7 +233,7 @@ export default function PortfolioChart() {
               }}
             />
             <YAxis
-              tickFormatter={fmtUSD}
+              tickFormatter={(v: number) => fmtCompact(v)}
               tick={{ fontSize: 11, fill: '#6b7280' }}
               width={70}
             />

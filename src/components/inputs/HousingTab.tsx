@@ -1,44 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import { Home, ArrowDownRight } from 'lucide-react';
-
-function formatCurrency(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
-function parseCurrency(raw: string): number {
-  return Number(raw.replace(/[^0-9.-]/g, '')) || 0;
-}
-
-function CurrencyInput({
-  label,
-  value,
-  onChange,
-  helpText,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  helpText?: string;
-}) {
-  return (
-    <div>
-      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
-      <div className="relative">
-        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-        <input
-          type="text"
-          value={formatCurrency(value)}
-          onChange={(e) => onChange(Math.max(0, parseCurrency(e.target.value)))}
-          className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-        />
-      </div>
-      {helpText && <p className="text-xs text-gray-500 mt-1">{helpText}</p>}
-    </div>
-  );
-}
+import { formatCurrency, parseCurrency, CurrencyInput, PercentInput } from './fields';
 
 /**
  * Upsert a "Rent" expense category in the expenses list. If one already
@@ -80,34 +44,14 @@ function useRentSync() {
   return { setRentExpense, removeRentExpense, currentRentAnnual };
 }
 
-/** Compute monthly P&I payment from balance, annual rate, and years remaining. */
-function computeMonthlyPayment(balance: number, annualRate: number, years: number): number {
-  if (balance <= 0 || years <= 0) return 0;
-  if (annualRate <= 0) return Math.round(balance / (years * 12));
-  const r = annualRate / 12;
-  const n = years * 12;
-  return Math.round((balance * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
-}
-
 export default function HousingTab() {
   const housing = usePlanStore((s) => s.plan.housing);
   const personal = usePlanStore((s) => s.plan.personal);
   const updateHousing = usePlanStore((s) => s.updateHousing);
   const { setRentExpense, removeRentExpense, currentRentAnnual } = useRentSync();
 
-  // Derive monthly payment from balance, rate, and years
-  const monthlyPayment = computeMonthlyPayment(
-    housing.mortgageBalance,
-    housing.mortgageRate,
-    housing.mortgageYearsLeft,
-  );
-
-  // Keep the store in sync so the projection engine uses the right value
-  useEffect(() => {
-    if (monthlyPayment !== housing.monthlyMortgagePayment) {
-      updateHousing({ monthlyMortgagePayment: monthlyPayment });
-    }
-  }, [monthlyPayment, housing.monthlyMortgagePayment, updateHousing]);
+  // Derived by the store's updateHousing from balance, rate, and years
+  const monthlyPayment = housing.monthlyMortgagePayment;
 
   const annualPropertyTax = Math.round(housing.homeValue * housing.propertyTaxRate);
   const annualMortgage = monthlyPayment * 12;
@@ -210,27 +154,15 @@ export default function HousingTab() {
                 helpText="Remaining principal balance"
               />
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Mortgage Rate</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    max={15}
-                    step={0.125}
-                    value={parseFloat((housing.mortgageRate * 100).toFixed(3))}
-                    onChange={(e) => {
-                      updateHousing({ mortgageRate: Number(e.target.value) / 100 });
-                    }}
-                    onBlur={(e) => {
-                      const v = Math.max(0, Math.min(15, Number(e.target.value)));
-                      updateHousing({ mortgageRate: v / 100 });
-                    }}
-                    className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
-                </div>
-              </div>
+              <PercentInput
+                label="Mortgage Rate"
+                value={housing.mortgageRate}
+                onChange={(v) => updateHousing({ mortgageRate: v })}
+                min={0}
+                max={15}
+                step={0.125}
+                decimals={3}
+              />
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Years Left on Mortgage</label>
@@ -258,30 +190,16 @@ export default function HousingTab() {
                 </p>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Property Tax Rate</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    max={5}
-                    step={0.05}
-                    value={parseFloat((housing.propertyTaxRate * 100).toFixed(2))}
-                    onChange={(e) => {
-                      updateHousing({ propertyTaxRate: Number(e.target.value) / 100 });
-                    }}
-                    onBlur={(e) => {
-                      const v = Math.max(0, Math.min(5, Number(e.target.value)));
-                      updateHousing({ propertyTaxRate: v / 100 });
-                    }}
-                    className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
-                </div>
-                <p className="text-xs text-gray-500 mt-1">
-                  = ${formatCurrency(annualPropertyTax)}/year
-                </p>
-              </div>
+              <PercentInput
+                label="Property Tax Rate"
+                value={housing.propertyTaxRate}
+                onChange={(v) => updateHousing({ propertyTaxRate: v })}
+                min={0}
+                max={5}
+                step={0.05}
+                decimals={2}
+                helpText={`= $${formatCurrency(annualPropertyTax)}/year`}
+              />
 
               <CurrencyInput
                 label="Home Insurance (Annual)"

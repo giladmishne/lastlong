@@ -4,20 +4,17 @@ import { useState, useMemo, useCallback } from 'react';
 import { Table, ArrowUpDown } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
 import type { YearProjection } from '../../engine/types';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+import { fmtFull } from './format';
 
 type DollarMode = 'nominal' | 'real';
+
+/**
+ * Convert a nominal value to the display mode: real mode deflates by the
+ * year's cumulative price index (today's purchasing power).
+ */
+function toModeDollars(value: number, yr: YearProjection, mode: DollarMode): number {
+  return mode === 'real' ? value / yr.priceIndex : value;
+}
 
 /** Determine row color class based on portfolio change. */
 function rowColorClass(yr: YearProjection): string {
@@ -76,8 +73,7 @@ const columns: Column[] = [
     key: 'portfolio',
     label: 'Portfolio Balance',
     shortLabel: 'Balance',
-    getValue: (yr, mode) =>
-      fmtUSD(mode === 'real' ? yr.portfolioEndReal : yr.portfolioEnd),
+    getValue: (yr, mode) => fmtFull(toModeDollars(yr.portfolioEnd, yr, mode)),
     align: 'right',
     numeric: true,
     highlight: true,
@@ -87,7 +83,7 @@ const columns: Column[] = [
     label: 'Earned Income',
     shortLabel: 'Earned',
     getValue: (yr, mode) =>
-      fmtUSD(mode === 'real' ? yr.totalIncomeReal * (yr.earnedIncome / (yr.totalIncome || 1)) : yr.earnedIncome + yr.spouseEarnedIncome),
+      fmtFull(toModeDollars(yr.earnedIncome + yr.spouseEarnedIncome, yr, mode)),
     align: 'right',
     numeric: true,
   },
@@ -95,8 +91,8 @@ const columns: Column[] = [
     key: 'ssIncome',
     label: 'SS Income',
     shortLabel: 'SS',
-    getValue: (yr) =>
-      fmtUSD(yr.socialSecurity + yr.spouseSocialSecurity),
+    getValue: (yr, mode) =>
+      fmtFull(toModeDollars(yr.socialSecurity + yr.spouseSocialSecurity, yr, mode)),
     align: 'right',
     numeric: true,
   },
@@ -104,8 +100,7 @@ const columns: Column[] = [
     key: 'totalIncome',
     label: 'Total Income',
     shortLabel: 'Income',
-    getValue: (yr, mode) =>
-      fmtUSD(mode === 'real' ? yr.totalIncomeReal : yr.totalIncome),
+    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalIncome, yr, mode)),
     align: 'right',
     numeric: true,
   },
@@ -113,15 +108,14 @@ const columns: Column[] = [
     key: 'totalExpenses',
     label: 'Total Expenses',
     shortLabel: 'Expenses',
-    getValue: (yr, mode) =>
-      fmtUSD(mode === 'real' ? yr.totalExpensesReal : yr.totalExpenses),
+    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalExpenses, yr, mode)),
     align: 'right',
     numeric: true,
   },
   {
     key: 'totalTax',
     label: 'Taxes',
-    getValue: (yr) => fmtUSD(yr.totalTax),
+    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalTax, yr, mode)),
     align: 'right',
     numeric: true,
   },
@@ -129,12 +123,8 @@ const columns: Column[] = [
     key: 'net',
     label: 'Net Cash Flow',
     shortLabel: 'Net',
-    getValue: (yr, mode) => {
-      const income = mode === 'real' ? yr.totalIncomeReal : yr.totalIncome;
-      const expenses =
-        mode === 'real' ? yr.totalExpensesReal : yr.totalExpenses;
-      return fmtUSD(income - expenses - yr.totalTax);
-    },
+    getValue: (yr, mode) =>
+      fmtFull(toModeDollars(yr.totalIncome - yr.totalExpenses - yr.totalTax, yr, mode)),
     align: 'right',
     numeric: true,
   },

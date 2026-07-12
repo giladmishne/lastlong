@@ -4,22 +4,7 @@ import { useMemo } from 'react';
 import { GitCompareArrows, Calendar, TrendingUp, Wallet, Info } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
 import type { YearProjection } from '../../engine/types';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function fmtUSD(value: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function fmtPct(value: number): string {
-  return `${(value * 100).toFixed(0)}%`;
-}
+import { fmtFull, fmtPct } from './format';
 
 interface Scenario {
   label: string;
@@ -38,18 +23,13 @@ interface Scenario {
 function deriveScenarios(
   projections: YearProjection[],
   baseSuccessRate: number,
-  baseFireAge: number | null,
   targetRetirementAge: number,
-  savingsRate: number,
+  annualSavings: number,
   nominalReturnRate: number,
 ): Scenario[] {
-  // Helper: find the projection at a given age
-  const atAge = (age: number): YearProjection | undefined =>
-    projections.find((yr) => yr.age === age);
-
   // Base scenario: use the planned retirement age (not FI age, which may differ)
   const baseRetAge = targetRetirementAge;
-  const baseRetYr = atAge(baseRetAge);
+  const baseRetYr = projections.find((yr) => yr.age === baseRetAge);
   const basePortfolioAtRet = baseRetYr?.portfolioEnd ?? 0;
 
   // Estimate monthly income from 4% rule on portfolio
@@ -67,50 +47,29 @@ function deriveScenarios(
     },
   ];
 
-  // For extra-years scenarios, estimate conservatively:
-  // Extra portfolio = extra years of savings + compounded growth on existing portfolio
-  const annualSavings = savingsRate;
-
+  // Work-longer scenarios are always estimated by compounding: start from the
+  // base-retirement portfolio and grow it each extra working year (returns +
+  // continued savings). The current projection can NOT be read at the later
+  // age — on that trajectory the user has already retired and is withdrawing.
   for (const { extraYears, label, delta } of [
     { extraYears: 2, label: 'Work 2 More Years', delta: '+2 years' },
     { extraYears: 5, label: 'Work 5 More Years', delta: '+5 years' },
   ]) {
-    const newRetAge = baseRetAge + extraYears;
-    const yrAtNewAge = atAge(newRetAge);
-
-    if (yrAtNewAge) {
-      // Use actual projection data for the portfolio value at that age
-      const portfolioAtRet = yrAtNewAge.portfolioEnd;
-      const monthlyIncome = Math.round((portfolioAtRet * 0.04) / 12);
-
-      scenarios.push({
-        label,
-        retirementAge: newRetAge,
-        successRate: null, // We do NOT fabricate a success rate
-        portfolioAtRetirement: portfolioAtRet,
-        monthlyRetirementIncome: monthlyIncome,
-        isEstimate: true,
-        delta,
-      });
-    } else {
-      // Rough estimate when projection data does not extend far enough:
-      // portfolio grows by return rate + additional savings each year
-      let estimated = basePortfolioAtRet;
-      for (let y = 0; y < extraYears; y++) {
-        estimated = estimated * (1 + nominalReturnRate) + annualSavings;
-      }
-      const monthlyIncome = Math.round((estimated * 0.04) / 12);
-
-      scenarios.push({
-        label,
-        retirementAge: newRetAge,
-        successRate: null,
-        portfolioAtRetirement: Math.max(0, Math.round(estimated)),
-        monthlyRetirementIncome: monthlyIncome,
-        isEstimate: true,
-        delta,
-      });
+    let estimated = basePortfolioAtRet;
+    for (let y = 0; y < extraYears; y++) {
+      estimated = estimated * (1 + nominalReturnRate) + annualSavings;
     }
+    const monthlyIncome = Math.round((estimated * 0.04) / 12);
+
+    scenarios.push({
+      label,
+      retirementAge: baseRetAge + extraYears,
+      successRate: null, // We do NOT fabricate a success rate
+      portfolioAtRetirement: Math.max(0, Math.round(estimated)),
+      monthlyRetirementIncome: monthlyIncome,
+      isEstimate: true,
+      delta,
+    });
   }
 
   return scenarios;
@@ -127,17 +86,19 @@ export default function ScenarioComparison() {
   const scenarios = useMemo(() => {
     if (!result) return [];
 
-    // Estimate annual savings from income minus expenses
+    // Estimate annual savings while working: gross household income minus a
+    // tax haircut at the deterministic run's year-0 effective rate, minus
+    // expenses. A deliberately rough approximation — this panel is estimates.
     const totalIncome = plan.income.earnedIncome + plan.income.spouseEarnedIncome;
+    const estTaxRate = result.projections[0]?.effectiveTaxRate ?? 0;
     const annualSavings = Math.max(
       0,
-      totalIncome - plan.expenses.totalAnnual,
+      totalIncome * (1 - estTaxRate) - plan.expenses.totalAnnual,
     );
 
     return deriveScenarios(
       result.projections,
       result.successRate,
-      result.fireAge,
       plan.assumptions.targetRetirementAge,
       annualSavings,
       plan.assumptions.nominalReturnRate,
@@ -226,7 +187,7 @@ export default function ScenarioComparison() {
                             : 'text-red-600'
                       }`}
                     >
-                      {fmtPct(sc.successRate)}
+                      {fmtPct(sc.successRate, 0)}
                     </span>
                   </div>
                 )}
@@ -239,7 +200,7 @@ export default function ScenarioComparison() {
                   </span>
                   <span className="text-sm font-bold text-gray-900">
                     {sc.isEstimate ? '~' : ''}
-                    {fmtUSD(sc.portfolioAtRetirement)}
+                    {fmtFull(sc.portfolioAtRetirement)}
                   </span>
                 </div>
 
@@ -251,16 +212,25 @@ export default function ScenarioComparison() {
                   </span>
                   <span className="text-sm font-bold text-gray-900">
                     {sc.isEstimate ? '~' : ''}
-                    {fmtUSD(sc.monthlyRetirementIncome)}/mo
+                    {fmtFull(sc.monthlyRetirementIncome)}/mo
                   </span>
                 </div>
               </div>
 
-              {/* Comparison vs base */}
+              {/* Comparison vs base (sign-aware) */}
               {!isBase && scenarios[0] && (
-                <div className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                  ~{fmtUSD(sc.portfolioAtRetirement - scenarios[0].portfolioAtRetirement)}{' '}
-                  more at retirement vs. current plan
+                <div
+                  className={`mt-3 rounded-lg px-3 py-2 text-xs ${
+                    sc.portfolioAtRetirement >= scenarios[0].portfolioAtRetirement
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  ~{fmtFull(Math.abs(sc.portfolioAtRetirement - scenarios[0].portfolioAtRetirement))}{' '}
+                  {sc.portfolioAtRetirement >= scenarios[0].portfolioAtRetirement
+                    ? 'more'
+                    : 'less'}{' '}
+                  at retirement vs. current plan
                 </div>
               )}
             </div>
@@ -271,12 +241,14 @@ export default function ScenarioComparison() {
       <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
         <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
         <p className="text-xs text-amber-800">
-          The &ldquo;Work 2/5 More Years&rdquo; scenarios are rough estimates
-          based on your current portfolio trajectory. They do not re-run the
-          full Monte Carlo simulation and do not account for changes in Social
-          Security timing, tax brackets, or sequence-of-returns risk. For an
-          accurate comparison, adjust your retirement age in the{' '}
-          <strong>Assumptions</strong> tab and re-run the simulation.
+          The &ldquo;Work 2/5 More Years&rdquo; scenarios are rough estimates:
+          your portfolio at the planned retirement age, compounded at your
+          assumed return with continued after-tax savings for the extra years.
+          They do not re-run the full Monte Carlo simulation and do not account
+          for changes in Social Security timing, tax brackets, or
+          sequence-of-returns risk. For an accurate comparison, adjust your
+          retirement age in the <strong>Assumptions</strong> tab and re-run the
+          simulation.
         </p>
       </div>
     </section>

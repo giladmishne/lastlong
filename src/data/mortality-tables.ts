@@ -5,6 +5,9 @@
 //
 // maleSurvival / femaleSurvival = probability of surviving from birth to age
 // maleLifeExpectancy / femaleLifeExpectancy = additional years expected at age
+//
+// src/data/ is the single source of truth for these tables. They are consumed
+// by src/engine and src/components — do not redefine these values elsewhere.
 // ============================================================================
 
 export interface MortalityEntry {
@@ -146,12 +149,14 @@ export function getSurvivalProbability(
   gender: 'male' | 'female',
 ): number {
   if (targetAge <= currentAge) return 1.0;
-  if (currentAge >= 100) return 0.0;
   if (targetAge > 100) {
-    // Extrapolate: use the survival ratio at 100 and decay exponentially
-    const survivalTo100 = getSurvivalFromBirth(100, gender) / getSurvivalFromBirth(currentAge, gender);
-    const yearsOver100 = targetAge - 100;
-    // Approximate annual mortality rate after 100 as ~30%
+    // Extrapolate beyond the table: survival ratio to age 100 (1.0 if already
+    // 100+), then exponential decay assuming ~30% annual mortality after 100.
+    const survivalTo100 =
+      currentAge >= 100
+        ? 1.0
+        : getSurvivalFromBirth(100, gender) / getSurvivalFromBirth(currentAge, gender);
+    const yearsOver100 = targetAge - Math.max(currentAge, 100);
     return survivalTo100 * Math.pow(0.70, yearsOver100);
   }
 
@@ -163,12 +168,13 @@ export function getSurvivalProbability(
 }
 
 /**
- * Get the probability that at least one member of a couple survives to targetAge.
+ * Get the probability that at least one member of a couple is still alive
+ * `yearsFromNow` years in the future.
  * P(at least one) = 1 - P(both die) = 1 - (1 - P_male) * (1 - P_female)
  *
  * @param maleCurrentAge - Current age of male partner
  * @param femaleCurrentAge - Current age of female partner
- * @param targetAge - The target calendar age to check against the older partner
+ * @param yearsFromNow - Number of years from now
  * @returns Probability that at least one partner is alive
  */
 export function getJointSurvivalProbability(
@@ -188,4 +194,31 @@ export function getJointSurvivalProbability(
   );
 
   return 1 - (1 - maleSurvival) * (1 - femaleSurvival);
+}
+
+// ============================================================================
+// Planning Life Expectancy (unisex)
+//
+// Canonical planning-horizon table: expected age at death by current age,
+// used to default the plan's end age. Period-table life expectancy (the SSA
+// table above) understates planning needs — it ignores future mortality
+// improvement and planning for longevity risk — so planning defaults use
+// this longer unisex table instead.
+// ============================================================================
+
+export const PLANNING_LIFE_EXPECTANCY: Record<number, number> = {
+  25: 82, 30: 82, 35: 83, 40: 84, 45: 84, 50: 84, 55: 84, 60: 84, 65: 85, 70: 86, 75: 87, 80: 89,
+};
+
+/**
+ * Look up the planning life expectancy (expected age at death) for a current
+ * age, using the highest table entry not exceeding the age. Ages below the
+ * first entry default to 85.
+ */
+export function lookupPlanningLifeExpectancy(age: number): number {
+  const keys = Object.keys(PLANNING_LIFE_EXPECTANCY).map(Number).sort((a, b) => a - b);
+  for (let i = keys.length - 1; i >= 0; i--) {
+    if (age >= keys[i]) return PLANNING_LIFE_EXPECTANCY[keys[i]];
+  }
+  return 85;
 }

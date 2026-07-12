@@ -2,47 +2,12 @@
 
 import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
-import type { LocationPreset } from '../../engine/types';
+import type { PersonalInfo } from '../../engine/types';
+import { COL_TIERS } from '../../data/location-presets';
+import { getStateTaxRate } from '../../data/state-taxes';
+import { lookupPlanningLifeExpectancy } from '../../data/mortality-tables';
 import { User, Heart, MapPin, Clock } from 'lucide-react';
-
-const COL_TIERS: { key: string; label: string; description: string; preset: LocationPreset }[] = [
-  {
-    key: 'lcol', label: 'LCOL',
-    description: 'Low Cost of Living: Detroit, rural Midwest & Southeast, smaller metros',
-    preset: {
-      name: 'LCOL', region: 'LCOL', homeValue: 360000, propertyTaxRate: 0.012,
-      stateIncomeTaxRate: 0, foodMultiplier: 0.98, utilitiesAnnual: 3300,
-      homeInsurance: 1900, transportMultiplier: 0.90,
-    },
-  },
-  {
-    key: 'mcol', label: 'MCOL',
-    description: 'Moderate Cost of Living: Austin, Denver, Nashville, Dallas, Houston, Atlanta, Phoenix, Minneapolis\u2013St. Paul, Portland',
-    preset: {
-      name: 'MCOL', region: 'MCOL', homeValue: 558000, propertyTaxRate: 0.010,
-      stateIncomeTaxRate: 0, foodMultiplier: 1.05, utilitiesAnnual: 3850,
-      homeInsurance: 2200, transportMultiplier: 0.99,
-    },
-  },
-  {
-    key: 'hcol', label: 'HCOL',
-    description: 'High Cost of Living: Seattle, LA, Boston, Chicago, DC, Miami, Philadelphia, San Diego',
-    preset: {
-      name: 'HCOL', region: 'HCOL', homeValue: 1000000, propertyTaxRate: 0.010,
-      stateIncomeTaxRate: 0, foodMultiplier: 1.17, utilitiesAnnual: 4300,
-      homeInsurance: 2400, transportMultiplier: 1.07,
-    },
-  },
-  {
-    key: 'uhcol', label: 'UHCOL',
-    description: 'Ultra High Cost of Living: San Francisco / Bay Area, New York City',
-    preset: {
-      name: 'UHCOL', region: 'UHCOL', homeValue: 1750000, propertyTaxRate: 0.015,
-      stateIncomeTaxRate: 0, foodMultiplier: 1.28, utilitiesAnnual: 5200,
-      homeInsurance: 2900, transportMultiplier: 1.13,
-    },
-  },
-];
+import { PercentInput } from './fields';
 
 const US_STATES = [
   'Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut',
@@ -60,18 +25,6 @@ const FILING_STATUS_OPTIONS: { value: 'single' | 'married' | 'headOfHousehold'; 
   { value: 'married', label: 'Married Filing Jointly' },
   { value: 'headOfHousehold', label: 'Head of Household' },
 ];
-
-const LIFE_EXPECTANCY_TABLE: Record<number, number> = {
-  25: 82, 30: 82, 35: 83, 40: 84, 45: 84, 50: 84, 55: 84, 60: 84, 65: 85, 70: 86, 75: 87, 80: 89,
-};
-
-function lookupLifeExpectancy(age: number): number {
-  const keys = Object.keys(LIFE_EXPECTANCY_TABLE).map(Number).sort((a, b) => a - b);
-  for (let i = keys.length - 1; i >= 0; i--) {
-    if (age >= keys[i]) return LIFE_EXPECTANCY_TABLE[keys[i]];
-  }
-  return 85;
-}
 
 interface QuickPreset {
   label: string;
@@ -118,11 +71,10 @@ export default function PersonalTab() {
   const updatePersonal = usePlanStore((s) => s.updatePersonal);
   const applyLocationPreset = usePlanStore((s) => s.applyLocationPreset);
 
-  const [hasSpouse, setHasSpouse] = useState(personal.spouseAge !== null);
+  const hasSpouse = personal.spouseAge !== null;
   const [activeCol, setActiveCol] = useState<string | null>(null);
 
   function handleHasSpouseToggle(checked: boolean) {
-    setHasSpouse(checked);
     if (!checked) {
       updatePersonal({
         spouseAge: null,
@@ -132,26 +84,25 @@ export default function PersonalTab() {
     } else {
       updatePersonal({
         spouseAge: personal.age - 2,
-        spouseLifeExpectancy: lookupLifeExpectancy(personal.age - 2),
+        spouseLifeExpectancy: lookupPlanningLifeExpectancy(personal.age - 2),
         filingStatus: 'married',
       });
     }
   }
 
   function handleAgeChange(raw: number) {
-    updatePersonal({ age: raw, lifeExpectancy: lookupLifeExpectancy(raw) });
+    updatePersonal({ age: raw, lifeExpectancy: lookupPlanningLifeExpectancy(raw) });
   }
 
   function handleAgeBlur() {
     const age = Math.max(18, Math.min(100, personal.age));
     if (age !== personal.age) {
-      updatePersonal({ age, lifeExpectancy: lookupLifeExpectancy(age) });
+      updatePersonal({ age, lifeExpectancy: lookupPlanningLifeExpectancy(age) });
     }
   }
 
   function applyPreset(preset: QuickPreset) {
     const v = preset.values;
-    setHasSpouse(v.spouseAge !== null);
     updatePersonal({
       age: v.age,
       spouseAge: v.spouseAge,
@@ -231,7 +182,12 @@ export default function PersonalTab() {
             </label>
             <select
               value={personal.stateOfResidence}
-              onChange={(e) => updatePersonal({ stateOfResidence: e.target.value })}
+              onChange={(e) =>
+                updatePersonal({
+                  stateOfResidence: e.target.value,
+                  stateEffectiveTaxRate: getStateTaxRate(e.target.value),
+                })
+              }
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
             >
               {US_STATES.map((st) => (
@@ -240,32 +196,20 @@ export default function PersonalTab() {
                 </option>
               ))}
             </select>
-            <p className="text-xs text-gray-500 mt-1">Determines state tax treatment</p>
+            <p className="text-xs text-gray-500 mt-1">Sets a default effective state tax rate below</p>
           </div>
 
           {/* State Effective Tax Rate */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">State Effective Tax Rate</label>
-            <div className="relative">
-              <input
-                type="number"
-                min={0}
-                max={15}
-                step={0.1}
-                value={parseFloat((personal.stateEffectiveTaxRate * 100).toFixed(1))}
-                onChange={(e) => {
-                  updatePersonal({ stateEffectiveTaxRate: Number(e.target.value) / 100 });
-                }}
-                onBlur={(e) => {
-                  const v = Math.max(0, Math.min(15, Number(e.target.value)));
-                  updatePersonal({ stateEffectiveTaxRate: v / 100 });
-                }}
-                className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1">Override auto-detected rate if needed</p>
-          </div>
+          <PercentInput
+            label="State Effective Tax Rate"
+            value={personal.stateEffectiveTaxRate}
+            onChange={(v) => updatePersonal({ stateEffectiveTaxRate: v })}
+            min={0}
+            max={15}
+            step={0.1}
+            decimals={1}
+            helpText="Rough effective rate — adjust to your situation"
+          />
 
           {/* Life Expectancy */}
           <div>
@@ -291,7 +235,7 @@ export default function PersonalTab() {
               <button
                 type="button"
                 onClick={() =>
-                  updatePersonal({ lifeExpectancy: lookupLifeExpectancy(personal.age) })
+                  updatePersonal({ lifeExpectancy: lookupPlanningLifeExpectancy(personal.age) })
                 }
                 className="px-3 py-2 text-xs bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 whitespace-nowrap transition-colors"
               >
@@ -299,7 +243,7 @@ export default function PersonalTab() {
               </button>
             </div>
             <p className="text-xs text-gray-500 mt-1">
-              Actuarial estimate: {lookupLifeExpectancy(personal.age)} for age {personal.age}
+              Actuarial estimate: {lookupPlanningLifeExpectancy(personal.age)} for age {personal.age}
             </p>
           </div>
         </div>
@@ -314,10 +258,7 @@ export default function PersonalTab() {
                 type="button"
                 onClick={() => {
                   setActiveCol(tier.key);
-                  const savedState = personal.stateOfResidence;
-                  const savedTax = personal.stateEffectiveTaxRate;
                   applyLocationPreset(tier.preset);
-                  updatePersonal({ stateOfResidence: savedState, stateEffectiveTaxRate: savedTax });
                 }}
                 className={`py-1.5 px-2 rounded-md text-center text-xs font-semibold transition-all ${
                   activeCol === tier.key
@@ -369,14 +310,14 @@ export default function PersonalTab() {
                   const age = Number(e.target.value);
                   updatePersonal({
                     spouseAge: age,
-                    spouseLifeExpectancy: lookupLifeExpectancy(age),
+                    spouseLifeExpectancy: lookupPlanningLifeExpectancy(age),
                   });
                 }}
                 onBlur={(e) => {
                   const age = Math.max(18, Math.min(100, Number(e.target.value)));
                   updatePersonal({
                     spouseAge: age,
-                    spouseLifeExpectancy: lookupLifeExpectancy(age),
+                    spouseLifeExpectancy: lookupPlanningLifeExpectancy(age),
                   });
                 }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
@@ -406,7 +347,7 @@ export default function PersonalTab() {
                   onClick={() => {
                     if (personal.spouseAge !== null) {
                       updatePersonal({
-                        spouseLifeExpectancy: lookupLifeExpectancy(personal.spouseAge),
+                        spouseLifeExpectancy: lookupPlanningLifeExpectancy(personal.spouseAge),
                       });
                     }
                   }}
@@ -417,7 +358,7 @@ export default function PersonalTab() {
               </div>
               {personal.spouseAge !== null && (
                 <p className="text-xs text-gray-500 mt-1">
-                  Actuarial estimate: {lookupLifeExpectancy(personal.spouseAge)} for age{' '}
+                  Actuarial estimate: {lookupPlanningLifeExpectancy(personal.spouseAge)} for age{' '}
                   {personal.spouseAge}
                 </p>
               )}
@@ -434,6 +375,3 @@ export default function PersonalTab() {
     </div>
   );
 }
-
-// Re-export the type so the import in the file is valid even without explicit import
-type PersonalInfo = { filingStatus: 'single' | 'married' | 'headOfHousehold' };
