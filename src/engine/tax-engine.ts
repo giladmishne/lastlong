@@ -2,7 +2,7 @@
 // Federal & State Tax Engine
 // Pure computation - no external API calls
 //
-// All 2025 tables (brackets, standard deduction, LTCG, NIIT, FICA) come from
+// All 2026 tables (brackets, standard deduction, LTCG, NIIT, FICA) come from
 // src/data/tax-brackets.ts — the single source of truth. This module only
 // implements the computation on top of those tables.
 // ============================================================================
@@ -21,9 +21,9 @@ import type { FilingStatus, TaxBracket } from '@/data/tax-brackets';
 // ---------------------------------------------------------------------------
 // Inflation indexing
 //
-// The tables in src/data are 2025 tables (today's dollars). Callers pass a
+// The tables in src/data are 2026 tables (today's dollars). Callers pass a
 // cumulative price-level factor (`priceLevel`, 1.0 = today): nominal income is
-// deflated by priceLevel, taxed against the 2025 tables, and the resulting tax
+// deflated by priceLevel, taxed against the 2026 tables, and the resulting tax
 // re-inflated to nominal. Exceptions fixed in NOMINAL dollars by law (applied
 // against nominal income, no indexing): SS-benefit taxation thresholds, NIIT
 // thresholds, and the Additional Medicare Tax threshold.
@@ -115,27 +115,38 @@ export function calculateFICA(
   spouseWages: number,
   filingStatus: FilingStatus,
   priceLevel: number,
+  wagesAreSelfEmployment = false,
+  spouseWagesAreSelfEmployment = false,
 ): number {
-  const totalWages = wages + spouseWages;
-  if (totalWages <= 0) return 0;
+  const medicareEarnings =
+    wages * (wagesAreSelfEmployment ? 0.9235 : 1) +
+    spouseWages * (spouseWagesAreSelfEmployment ? 0.9235 : 1);
+  if (medicareEarnings <= 0) return 0;
 
   // SS wage base is inflation-indexed
   const wageBase = FICA.socialSecurityWageCap * priceLevel;
 
   let fica = 0;
-  for (const workerWages of [wages, spouseWages]) {
+  const workers = [
+    { wages, selfEmployed: wagesAreSelfEmployment },
+    { wages: spouseWages, selfEmployed: spouseWagesAreSelfEmployment },
+  ];
+  for (const worker of workers) {
+    const workerWages = worker.wages * (worker.selfEmployed ? 0.9235 : 1);
     if (workerWages <= 0) continue;
-    // Social Security (capped per worker)
-    fica += Math.min(workerWages, wageBase) * FICA.socialSecurityRate;
-    // Medicare (no wage cap)
-    fica += workerWages * FICA.medicareRate;
+    const socialSecurityRate = worker.selfEmployed
+      ? FICA.socialSecurityRate * 2
+      : FICA.socialSecurityRate;
+    const medicareRate = worker.selfEmployed ? FICA.medicareRate * 2 : FICA.medicareRate;
+    fica += Math.min(workerWages, wageBase) * socialSecurityRate;
+    fica += workerWages * medicareRate;
   }
 
   // Additional Medicare Tax: on COMBINED wages above the filing-status
   // threshold, which is fixed in nominal dollars by law (not indexed).
   const additionalThreshold = FICA.additionalMedicareThreshold[filingStatus];
-  if (totalWages > additionalThreshold) {
-    fica += (totalWages - additionalThreshold) * FICA.additionalMedicareRate;
+  if (medicareEarnings > additionalThreshold) {
+    fica += (medicareEarnings - additionalThreshold) * FICA.additionalMedicareRate;
   }
 
   return Math.round(fica * 100) / 100;
@@ -170,8 +181,10 @@ export function calculateTotalTax(
   age: number,
   spouseAge: number | null,
   priceLevel: number,
+  wagesAreSelfEmployment = false,
+  spouseWagesAreSelfEmployment = false,
 ): TaxBreakdown {
-  // Deflate nominal income to today's dollars for the indexed 2025 tables
+  // Deflate nominal income to today's dollars for the indexed 2026 tables
   const realOrdinaryIncome = ordinaryIncome / priceLevel;
   const realLtcg = ltcg / priceLevel;
 
@@ -197,7 +210,14 @@ export function calculateTotalTax(
   const niit = calculateNIIT(agi, ltcg, filingStatus);
 
   // 5. FICA on wages, per worker (not on investment income or retirement withdrawals)
-  const fica = calculateFICA(wages, spouseWages, filingStatus, priceLevel);
+  const fica = calculateFICA(
+    wages,
+    spouseWages,
+    filingStatus,
+    priceLevel,
+    wagesAreSelfEmployment,
+    spouseWagesAreSelfEmployment,
+  );
 
   // 6. State tax (simple effective rate on all income)
   const stateTax = (ordinaryIncome + ltcg) * stateEffectiveRate;
@@ -244,6 +264,10 @@ export interface YearlyTaxInput {
   wages: number;
   /** Spouse's wages (FICA wage base applied separately per worker). */
   spouseWages: number;
+  /** Whether primary earnings are net self-employment income. */
+  wagesAreSelfEmployment?: boolean;
+  /** Whether spouse earnings are net self-employment income. */
+  spouseWagesAreSelfEmployment?: boolean;
   /**
    * Ordinary income that is NOT wages (pension, taxable inherited-IRA
    * distributions). Taxed as ordinary income but exempt from FICA.
@@ -276,6 +300,8 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
   const {
     wages,
     spouseWages,
+    wagesAreSelfEmployment = false,
+    spouseWagesAreSelfEmployment = false,
     otherOrdinaryIncome,
     traditionalWithdrawal,
     socialSecurity,
@@ -291,6 +317,21 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
   // Pre-tax contributions can only shelter earned income
   const deductibleContributions = Math.min(preTaxContributions, wages + spouseWages);
 
+  // Self-employed workers may deduct the employer-equivalent half of base SE
+  // tax. Additional Medicare tax is not part of this deduction.
+  const wageBase = FICA.socialSecurityWageCap * priceLevel;
+  const selfEmploymentDeduction = [
+    { wages, enabled: wagesAreSelfEmployment },
+    { wages: spouseWages, enabled: spouseWagesAreSelfEmployment },
+  ].reduce((sum, worker) => {
+    if (!worker.enabled || worker.wages <= 0) return sum;
+    const netEarnings = worker.wages * 0.9235;
+    const baseTax =
+      Math.min(netEarnings, wageBase) * FICA.socialSecurityRate * 2 +
+      netEarnings * FICA.medicareRate * 2;
+    return sum + baseTax / 2;
+  }, 0);
+
   // Social Security taxation: thresholds are fixed in nominal dollars by law,
   // so the taxable portion is computed on NOMINAL income (no indexing).
   const otherIncome =
@@ -299,7 +340,8 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
     deductibleContributions +
     otherOrdinaryIncome +
     traditionalWithdrawal +
-    ltcg;
+    ltcg -
+    selfEmploymentDeduction;
   const taxableSS = calculateTaxableSSBenefits(socialSecurity, otherIncome, filingStatus);
 
   const ordinaryIncome = otherIncome - ltcg + taxableSS;
@@ -314,6 +356,8 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
     age,
     spouseAge,
     priceLevel,
+    wagesAreSelfEmployment,
+    spouseWagesAreSelfEmployment,
   );
 
   // Enrich with SS-aware income composition

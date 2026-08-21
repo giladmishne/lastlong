@@ -34,6 +34,7 @@ function generateCSV(
     childSupport: number;
     oneOffExpenses: number;
     totalExpenses: number;
+    unfundedExpenses: number;
     totalTax: number;
     effectiveTaxRate: number;
     portfolioEnd: number;
@@ -58,6 +59,7 @@ function generateCSV(
     'Child Support',
     'One-Off Expenses',
     'Total Expenses',
+    'Unfunded Expenses',
     'Total Tax',
     'Effective Tax Rate',
     'Portfolio (Nominal)',
@@ -83,6 +85,7 @@ function generateCSV(
       yr.childSupport,
       yr.oneOffExpenses,
       yr.totalExpenses,
+      yr.unfundedExpenses,
       yr.totalTax,
       (yr.effectiveTaxRate * 100).toFixed(1) + '%',
       yr.portfolioEnd,

@@ -6,7 +6,7 @@
 // IRMAA tables and the Federal Poverty Level come from src/data/tax-brackets.ts
 // — the single source of truth. Income-tier lookups (IRMAA tiers, FPL) are
 // indexed to general inflation: nominal income is deflated by the cumulative
-// price level and applied against the 2025 tables. Premiums and out-of-pocket
+// price level and applied against the 2026 tables. Premiums and out-of-pocket
 // costs grow with healthcare inflation, EXCEPT the ACA income-capped premium,
 // which is a percentage of nominal income and therefore tracks general
 // inflation.
@@ -47,25 +47,37 @@ function getBaseMonthlyPremium(age: number): number {
 // ---------------------------------------------------------------------------
 // ACA Premium Tax Credit (Subsidy)
 //
-// Based on income as % of FPL. The ACA caps premiums at a percentage of
-// income for those between 100-400% FPL. Above 400% FPL, the cap is 8.5%
-// of income (extended by IRA through 2025).
+// Based on income as % of FPL. The enhanced 2021-2025 credits expired, so in
+// 2026 eligibility ends above 400% FPL and the statutory applicable percentage
+// table is used below.
 // ---------------------------------------------------------------------------
 
 interface PremiumCapBracket {
   minFPLPercent: number;
   maxFPLPercent: number;
-  premiumCapPercent: number; // max % of income spent on benchmark plan
+  initialPercent: number;
+  finalPercent: number;
 }
 
 const PREMIUM_CAP_BRACKETS: PremiumCapBracket[] = [
-  { minFPLPercent: 100, maxFPLPercent: 150, premiumCapPercent: 0.02 },
-  { minFPLPercent: 150, maxFPLPercent: 200, premiumCapPercent: 0.04 },
-  { minFPLPercent: 200, maxFPLPercent: 250, premiumCapPercent: 0.06 },
-  { minFPLPercent: 250, maxFPLPercent: 300, premiumCapPercent: 0.065 },
-  { minFPLPercent: 300, maxFPLPercent: 400, premiumCapPercent: 0.085 },
-  { minFPLPercent: 400, maxFPLPercent: Infinity, premiumCapPercent: 0.085 },
+  { minFPLPercent: 100, maxFPLPercent: 133, initialPercent: 0.021, finalPercent: 0.021 },
+  { minFPLPercent: 133, maxFPLPercent: 150, initialPercent: 0.0314, finalPercent: 0.0419 },
+  { minFPLPercent: 150, maxFPLPercent: 200, initialPercent: 0.0419, finalPercent: 0.066 },
+  { minFPLPercent: 200, maxFPLPercent: 250, initialPercent: 0.066, finalPercent: 0.0844 },
+  { minFPLPercent: 250, maxFPLPercent: 300, initialPercent: 0.0844, finalPercent: 0.0996 },
+  { minFPLPercent: 300, maxFPLPercent: 400.000001, initialPercent: 0.0996, finalPercent: 0.0996 },
 ];
+
+function getApplicablePremiumPercentage(fplPercent: number): number | null {
+  for (const bracket of PREMIUM_CAP_BRACKETS) {
+    if (fplPercent >= bracket.minFPLPercent && fplPercent < bracket.maxFPLPercent) {
+      const width = bracket.maxFPLPercent - bracket.minFPLPercent;
+      const progress = width > 0 ? (fplPercent - bracket.minFPLPercent) / width : 0;
+      return bracket.initialPercent + (bracket.finalPercent - bracket.initialPercent) * progress;
+    }
+  }
+  return null;
+}
 
 /**
  * Household ACA premium after the subsidy. Married households get ONE
@@ -95,14 +107,8 @@ function getACAHouseholdPremium(
     return benchmarkNominal * 0.1; // minimal cost
   }
 
-  // Find applicable premium cap
-  let premiumCapPercent = 0.085; // default above 400% FPL
-  for (const bracket of PREMIUM_CAP_BRACKETS) {
-    if (fplPercent >= bracket.minFPLPercent && fplPercent < bracket.maxFPLPercent) {
-      premiumCapPercent = bracket.premiumCapPercent;
-      break;
-    }
-  }
+  const premiumCapPercent = getApplicablePremiumPercentage(fplPercent);
+  if (premiumCapPercent === null) return benchmarkNominal;
 
   // The subsidy caps the premium at a % of NOMINAL income, so a capped
   // premium tracks general inflation (via income), not healthcare inflation.
@@ -130,17 +136,17 @@ function getAnnualOOP(age: number): number {
 // Medicare Costs (Age 65+)
 // ---------------------------------------------------------------------------
 
-// Part B standard premium (2025)
-const MEDICARE_PART_B_STANDARD = 185.0; // monthly
+// Part B standard premium (2026)
+const MEDICARE_PART_B_STANDARD = 202.9; // monthly
 
-// Part D average premium (2025)
-const MEDICARE_PART_D_AVERAGE = 45.0; // monthly
+// Average stand-alone Part D plan total premium (CMS 2026 projection)
+const MEDICARE_PART_D_AVERAGE = 34.5; // monthly
 
-// Medigap (supplement) average premium (2025, Plan G)
+// Medigap (supplement) planning estimate (Plan G; varies by market)
 const MEDIGAP_AVERAGE = 180.0; // monthly
 
 // ---------------------------------------------------------------------------
-// IRMAA Surcharges (2025)
+// IRMAA Surcharges (2026)
 // Income-Related Monthly Adjustment Amount for Parts B and D
 // Based on MAGI from 2 years prior
 // ---------------------------------------------------------------------------
@@ -150,7 +156,7 @@ function getIRMAASurcharge(
   filingStatus: FilingStatus,
 ): { partBMonthly: number; partDMonthly: number } {
   // IRMAA income tiers are inflation-indexed, so lookup uses income deflated
-  // to today's dollars against the 2025 tables.
+  // to today's dollars against the 2026 tables.
   const brackets =
     filingStatus === 'married' ? IRMAA_BRACKETS_MARRIED : IRMAA_BRACKETS_SINGLE;
 

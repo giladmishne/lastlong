@@ -24,8 +24,11 @@ export function createDefaultPlan(): FirePlan {
     income: {
       earnedIncome: 150_000,
       spouseEarnedIncome: 0,
+      earnedIncomeIsSelfEmployment: false,
+      spouseEarnedIncomeIsSelfEmployment: false,
       annualRaisePercent: 0.03,
       spouseAnnualRaisePercent: 0,
+      spouseRetirementAge: null,
       incomeChanges: [],
       socialSecurityAge: 67,
       spouseSocialSecurityAge: null,
@@ -46,10 +49,10 @@ export function createDefaultPlan(): FirePlan {
       cashSavings: 50_000,
       otherAssets: 0,
       otherAssetsDescription: '',
-      annual401kContribution: 23_500,
-      annualRothContribution: 7_000,
+      annual401kContribution: 24_500,
+      annualRothContribution: 7_500,
       annualTaxableContribution: 10_000,
-      annualHSAContribution: 4_150,
+      annualHSAContribution: 4_400,
     },
 
     expenses: {

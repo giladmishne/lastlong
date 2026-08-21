@@ -455,7 +455,10 @@ function InheritancesSection() {
             <input
               type="checkbox"
               checked={taxable}
-              onChange={(e) => setTaxable(e.target.checked)}
+              onChange={(e) => {
+                setTaxable(e.target.checked);
+                if (e.target.checked) setIsRetirementAccount(false);
+              }}
               className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
             />
             Taxable
@@ -464,7 +467,10 @@ function InheritancesSection() {
             <input
               type="checkbox"
               checked={isRetirementAccount}
-              onChange={(e) => setIsRetirementAccount(e.target.checked)}
+              onChange={(e) => {
+                setIsRetirementAccount(e.target.checked);
+                if (e.target.checked) setTaxable(false);
+              }}
               className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
             />
             Retirement Account (inherited IRA/401k)

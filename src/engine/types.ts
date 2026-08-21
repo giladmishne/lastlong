@@ -35,16 +35,22 @@ export interface Child {
 export interface IncomeInfo {
   earnedIncome: number;
   spouseEarnedIncome: number;
+  /** Whether primary earned income is net self-employment income. */
+  earnedIncomeIsSelfEmployment: boolean;
+  /** Whether spouse earned income is net self-employment income. */
+  spouseEarnedIncomeIsSelfEmployment: boolean;
   /** Annual raise as a DECIMAL fraction (0.03 = 3%), not a whole-number percent. */
   annualRaisePercent: number;
   /** Spouse's annual raise as a DECIMAL fraction (0.03 = 3%), not a whole-number percent. */
   spouseAnnualRaisePercent: number;
+  /** Spouse's retirement age; null falls back to the household target retirement age. */
+  spouseRetirementAge: number | null;
   // Planned income changes
   incomeChanges: IncomeChange[];
   socialSecurityAge: number; // claiming age
   spouseSocialSecurityAge: number | null;
-  estimatedSSBenefit: number | null; // monthly, null = auto-calculate
-  spouseSSBenefit: number | null;
+  estimatedSSBenefit: number | null; // monthly at claiming age, null = auto-calculate
+  spouseSSBenefit: number | null; // monthly at claiming age, null = auto-calculate
   pension: number; // annual
   pensionStartAge: number;
 }
@@ -132,8 +138,8 @@ export interface Inheritance {
   amount: number;
   expectedAge: number; // age when you expect to receive it
   probability: number; // 0-1, likelihood
-  taxable: boolean; // most inheritance is not income-taxable, but some (like inherited IRA) is
-  isRetirementAccount: boolean; // inherited IRA/401k has special rules
+  taxable: boolean; // whether a non-retirement inheritance is taxable on receipt
+  isRetirementAccount: boolean; // deposited into traditional balance; taxable when withdrawn
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +248,8 @@ export interface YearProjection {
   oneOffExpenses: number;
   stressEventCosts: number;
   totalExpenses: number;
+  /** Expenses/taxes that could not be funded after exhausting all modeled accounts. */
+  unfundedExpenses: number;
   // Taxes
   federalTax: number;
   stateTax: number;
@@ -258,7 +266,7 @@ export interface YearProjection {
   portfolioGrowth: number;
   portfolioWithdrawals: number;
   portfolioContributions: number; // planned contributions + surplus redeposited into taxable
-  /** Lump sums deposited into the taxable account this year (inheritance + downsize proceeds). */
+  /** Lump sums deposited into investment accounts this year (inheritance + downsize proceeds). */
   lumpSumAdditions: number;
   portfolioEnd: number;
   // In today's dollars

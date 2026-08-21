@@ -17,7 +17,7 @@ import type {
 } from './types';
 
 import { estimateYearlyTax } from './tax-engine';
-import { estimateSSBenefit, adjustSSBenefitForAge } from './social-security';
+import { estimateSSBenefit } from './social-security';
 import { projectedHealthcareCost } from './healthcare';
 import { calculateRMD, getRMDStartAge } from './rmd';
 import { runMonteCarloSimulation } from './monte-carlo';
@@ -63,6 +63,31 @@ function getNominalReturn(plan: FirePlan): number {
   return plan.assumptions.useConservativeReturns
     ? plan.assumptions.conservativeReturnRate
     : plan.assumptions.nominalReturnRate;
+}
+
+/** Configured stock return for a crash/recovery year, or null for a sampled/base return. */
+function getStressStockReturnOverride(plan: FirePlan, age: number): number | null {
+  let override: number | null = null;
+  for (const event of plan.stressEvents) {
+    if (!event.enabled || event.marketDropPercent === 0) continue;
+    const dropFactor = 1 + event.marketDropPercent / 100;
+    if (age === event.startAge) {
+      override = event.marketDropPercent / 100;
+    } else if (
+      event.recoveryYears > 0 &&
+      age > event.startAge &&
+      age <= event.startAge + event.recoveryYears &&
+      dropFactor > 0
+    ) {
+      const normalReturn = getNominalReturn(plan);
+      override =
+        Math.pow(
+          Math.pow(1 + normalReturn, event.recoveryYears + 1) / dropFactor,
+          1 / event.recoveryYears,
+        ) - 1;
+    }
+  }
+  return override;
 }
 
 // ---------------------------------------------------------------------------
@@ -253,8 +278,16 @@ function calculateOneOffExpenses(
 function calculateInheritance(
   inheritances: Inheritance[],
   age: number,
-): { amount: number; taxableAmount: number; events: string[] } {
+): {
+  amount: number;
+  taxableAccountAmount: number;
+  retirementAccountAmount: number;
+  taxableAmount: number;
+  events: string[];
+} {
   let amount = 0;
+  let taxableAccountAmount = 0;
+  let retirementAccountAmount = 0;
   let taxableAmount = 0;
   const events: string[] = [];
 
@@ -264,8 +297,12 @@ function calculateInheritance(
     // Weight by probability for deterministic projection
     const weightedAmount = inh.amount * inh.probability;
     amount += weightedAmount;
-
-    if (inh.taxable) {
+    if (inh.isRetirementAccount) {
+      retirementAccountAmount += weightedAmount;
+    } else {
+      taxableAccountAmount += weightedAmount;
+    }
+    if (inh.taxable && !inh.isRetirementAccount) {
       taxableAmount += weightedAmount;
     }
 
@@ -278,7 +315,7 @@ function calculateInheritance(
     );
   }
 
-  return { amount, taxableAmount, events };
+  return { amount, taxableAccountAmount, retirementAccountAmount, taxableAmount, events };
 }
 
 // ---------------------------------------------------------------------------
@@ -457,22 +494,19 @@ function getEarnedIncome(
   plan: FirePlan,
   age: number,
   yearsFromStart: number,
-  isRetired: boolean,
+  primaryRetired: boolean,
   activeStressEvents: StressEvent[],
   primaryAlive: boolean,
   spouseAlive: boolean,
 ): { primary: number; spouse: number; events: string[] } {
   const events: string[] = [];
 
-  // Spouse income (stops at death).
-  // TODO: Spouse retirement currently uses the same targetRetirementAge threshold
-  // as the primary person. A future enhancement should allow separate spouse
-  // retirement age configuration (e.g. via a spouseRetirementAge field or by
-  // recognizing spouse-specific entries in incomeChanges that set newIncome=0).
+  // Spouse income stops at the spouse's independently configured retirement age.
   let spouse = 0;
   if (spouseAlive && plan.personal.spouseAge != null && plan.income.spouseEarnedIncome > 0) {
     const spouseAge = plan.personal.spouseAge + yearsFromStart;
-    const spouseRetired = spouseAge >= plan.assumptions.targetRetirementAge;
+    const spouseRetired =
+      spouseAge >= (plan.income.spouseRetirementAge ?? plan.assumptions.targetRetirementAge);
     if (!spouseRetired) {
       spouse =
         plan.income.spouseEarnedIncome *
@@ -480,7 +514,7 @@ function getEarnedIncome(
     }
   }
 
-  if (isRetired || !primaryAlive) {
+  if (primaryRetired || !primaryAlive) {
     return { primary: 0, spouse, events };
   }
 
@@ -595,8 +629,8 @@ function getSocialSecurityIncome(
     const birthYear = currentYear - plan.personal.age;
     const annualTodayDollars =
       plan.income.estimatedSSBenefit != null
-        ? // User provided monthly SSA estimate (at FRA)
-          adjustSSBenefitForAge(plan.income.estimatedSSBenefit, ssClaimingAge, birthYear)
+        ? // Manual estimate is explicitly the monthly benefit at claiming age.
+          plan.income.estimatedSSBenefit * 12
         : // Auto-calculate from earnings
           estimateSSBenefit(plan.income.earnedIncome, ssClaimingAge, birthYear);
     primaryEntitled = annualTodayDollars * priceIndex;
@@ -605,16 +639,13 @@ function getSocialSecurityIncome(
   let spouseEntitled = 0;
   const spouseAgeThisYear =
     plan.personal.spouseAge != null ? plan.personal.spouseAge + yearsFromStart : null;
-  const spouseClaimAge = plan.income.spouseSocialSecurityAge;
+  const spouseClaimAge =
+    plan.income.spouseSocialSecurityAge ?? (spouseAgeThisYear != null ? 67 : null);
   if (spouseAgeThisYear != null && spouseClaimAge != null && spouseAgeThisYear >= spouseClaimAge) {
     const spouseBirthYear = currentYear - plan.personal.spouseAge!;
     let annualTodayDollars = 0;
     if (plan.income.spouseSSBenefit != null) {
-      annualTodayDollars = adjustSSBenefitForAge(
-        plan.income.spouseSSBenefit,
-        spouseClaimAge,
-        spouseBirthYear,
-      );
+      annualTodayDollars = plan.income.spouseSSBenefit * 12;
     } else if (plan.income.spouseEarnedIncome > 0) {
       annualTodayDollars = estimateSSBenefit(
         plan.income.spouseEarnedIncome,
@@ -736,10 +767,17 @@ export function runProjection(plan: FirePlan): YearProjection[] {
         spouseAge <= plan.personal.spouseLifeExpectancy);
 
     const events: string[] = [];
-    const isRetired = age >= plan.assumptions.targetRetirementAge;
+    const primaryRetired = age >= plan.assumptions.targetRetirementAge;
+    const spouseRetirementAge =
+      plan.income.spouseRetirementAge ?? plan.assumptions.targetRetirementAge;
+    const spouseRetired = !spouseAlive || spouseAge == null || spouseAge >= spouseRetirementAge;
+    const isRetired = primaryRetired && spouseRetired;
 
     if (age === plan.assumptions.targetRetirementAge) {
-      events.push(`Retired at age ${age}`);
+      events.push(`Primary retired at age ${age}`);
+    }
+    if (spouseAlive && spouseAge === spouseRetirementAge) {
+      events.push(`Spouse retired at age ${spouseAge}`);
     }
 
     if (age === plan.personal.lifeExpectancy && age < endAge) {
@@ -809,7 +847,7 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       plan,
       age,
       yearIdx,
-      isRetired,
+      primaryRetired,
       activeStressEvents,
       primaryAlive,
       spouseAlive,
@@ -912,14 +950,14 @@ export function runProjection(plan: FirePlan): YearProjection[] {
 
     // ── INHERITANCE ───────────────────────────────────────────────────────
 
-    // Inheritance is purely a balance addition (at 100% cost basis) — it is
-    // NOT counted as spendable income below, which would double-count it.
-    // Tax on the taxable portion is still assessed via otherOrdinaryIncome.
+    // Inheritance is a balance addition, not spendable income (which would
+    // double-count it). Inherited retirement assets retain tax deferral.
     const inheritance = calculateInheritance(plan.inheritances, age);
     events.push(...inheritance.events);
 
     if (inheritance.amount > 0) {
-      addToTaxableWithBasis(inheritance.amount);
+      addToTaxableWithBasis(inheritance.taxableAccountAmount);
+      traditionalBalance += inheritance.retirementAccountAmount;
       lumpSumAdditions += inheritance.amount;
     }
 
@@ -948,6 +986,8 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     const taxInputBase = {
       wages: income.primary,
       spouseWages: income.spouse,
+      wagesAreSelfEmployment: plan.income.earnedIncomeIsSelfEmployment,
+      spouseWagesAreSelfEmployment: plan.income.spouseEarnedIncomeIsSelfEmployment,
       socialSecurity: ss.primary + ss.spouse,
       preTaxContributions: plannedPreTaxContributions,
       filingStatus: filingStatusThisYear,
@@ -1088,8 +1128,10 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     let withdrawals = sizeWithdrawals(totalNeedWithTax);
     let fullTax = fullTaxOn(withdrawals);
 
-    // Iterate to close the tax-withdrawal gap (max 3 iterations)
-    for (let taxIter = 0; taxIter < 3; taxIter++) {
+    // Iterate to close the tax-withdrawal gap. High-gain taxable accounts can
+    // need more than three passes because each added withdrawal realizes more
+    // gains and tax.
+    for (let taxIter = 0; taxIter < 12; taxIter++) {
       const newNeed = Math.max(
         totalExpenses +
           fullTax.total +
@@ -1097,7 +1139,7 @@ export function runProjection(plan: FirePlan): YearProjection[] {
           totalNonPortfolioIncome,
         0,
       );
-      if (newNeed - totalNeedWithTax <= 1) break; // converged (within $1)
+      if (newNeed - totalNeedWithTax <= 0.01) break; // converged (within one cent)
 
       totalNeedWithTax = newNeed;
       withdrawals = sizeWithdrawals(totalNeedWithTax);
@@ -1137,6 +1179,8 @@ export function runProjection(plan: FirePlan): YearProjection[] {
     // After-tax cash remaining this year
     let availableCash =
       totalNonPortfolioIncome + totalWithdrawals - totalExpenses - totalTaxThisYear;
+    const unfundedExpenses = Math.max(-availableCash, 0);
+    availableCash = Math.max(availableCash, 0);
 
     // Contributions (only while working, capped by available after-tax cash flow)
     let totalContributions = 0;
@@ -1187,33 +1231,7 @@ export function runProjection(plan: FirePlan): YearProjection[] {
 
     // ── INVESTMENT RETURNS ────────────────────────────────────────────────
 
-    let returnRate = getNominalReturn(plan);
-
-    // Stress-event market impact (D3): a non-zero drop overrides the year's
-    // stock return; each of the `recoveryYears` after it gets a geometric
-    // catch-up return so cumulative stock growth converges back to the
-    // no-shock path by the end of recovery (sequence-of-returns pain remains
-    // via withdrawals during the dip). Checked against all enabled events
-    // because recovery extends one year past the "active" window.
-    for (const event of plan.stressEvents) {
-      if (!event.enabled || event.marketDropPercent === 0) continue;
-      const dropFactor = 1 + event.marketDropPercent / 100;
-      if (age === event.startAge) {
-        returnRate = event.marketDropPercent / 100;
-      } else if (
-        age > event.startAge &&
-        age <= event.startAge + event.recoveryYears &&
-        dropFactor > 0
-      ) {
-        const normalReturn = getNominalReturn(plan);
-        // Solve (1+drop) * (1+x)^N = (1+normal)^(N+1) for the catch-up rate x
-        returnRate =
-          Math.pow(
-            Math.pow(1 + normalReturn, event.recoveryYears + 1) / dropFactor,
-            1 / event.recoveryYears,
-          ) - 1;
-      }
-    }
+    const returnRate = getStressStockReturnOverride(plan, age) ?? getNominalReturn(plan);
 
     // Apply glide path based on years in retirement
     const yearsInRetirement = isRetired
@@ -1319,6 +1337,7 @@ export function runProjection(plan: FirePlan): YearProjection[] {
       oneOffExpenses: Math.round(oneOffs.total),
       stressEventCosts: Math.round(stressEventCosts),
       totalExpenses: Math.round(totalExpenses),
+      unfundedExpenses: Math.round(unfundedExpenses),
       // Taxes (early-withdrawal penalty counts as federal tax)
       federalTax: Math.round(fullTax.federal + withdrawals.earlyWithdrawalPenalty),
       stateTax: Math.round(fullTax.state),
@@ -1378,7 +1397,12 @@ function buildMonteCarloCashFlows(projections: YearProjection[]): number[] {
   return projections.map((p) => {
     // Cash flow = contributions + lump sums (inheritance/downsize deposits)
     // - withdrawals (withdrawals are stored negative)
-    return p.portfolioContributions + p.lumpSumAdditions + p.portfolioWithdrawals;
+    return (
+      p.portfolioContributions +
+      p.lumpSumAdditions +
+      p.portfolioWithdrawals -
+      p.unfundedExpenses
+    );
   });
 }
 
@@ -1422,7 +1446,15 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
     ? plan.assumptions.conservativeReturnRate
     : plan.assumptions.nominalReturnRate;
 
-  const stockAlloc = plan.assumptions.stockAllocation;
+  const stockAlloc = projections.map((p) =>
+    getStockAllocation(
+      plan,
+      p.isRetired ? p.age - plan.assumptions.targetRetirementAge : 0,
+    ),
+  );
+  const stockReturnOverrides = projections.map((p) =>
+    getStressStockReturnOverride(plan, p.age),
+  );
   const bondReturn = plan.assumptions.useConservativeReturns ? 0.03 : 0.04;
 
   const numTrials = plan.assumptions.monteCarloTrials || 10000;
@@ -1490,6 +1522,7 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
       bondVol,
       correlation,
       stockAllocation: stockAlloc,
+      stockReturnOverrides,
       initialPortfolio,
       annualCashFlows: cashFlows,
       strategy,
@@ -1526,7 +1559,7 @@ export function runFullSimulation(plan: FirePlan): SimulationResult {
   } else {
     // For fixed/historical, success is binary from deterministic
     const lastProjection = projections[projections.length - 1];
-    const portfolioSurvived = lastProjection.portfolioEnd > 0;
+    const portfolioSurvived = projections.every((p) => p.unfundedExpenses === 0);
     successRate = portfolioSurvived ? 1.0 : 0.0;
     medianEnding = lastProjection.portfolioEnd;
     p10Ending = lastProjection.portfolioEnd;

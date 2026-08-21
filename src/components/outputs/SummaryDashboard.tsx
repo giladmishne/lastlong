@@ -115,6 +115,13 @@ function deriveRiskFlags(projections: YearProjection[]): string[] {
   }
 
   // Portfolio goes to zero
+  const firstUnfundedYear = projections.find((yr) => yr.unfundedExpenses > 0);
+  if (firstUnfundedYear) {
+    flags.push(
+      `Expenses first go unfunded at age ${firstUnfundedYear.age} (${fmtFull(firstUnfundedYear.unfundedExpenses)} shortfall)`,
+    );
+  }
+
   const zeroYear = projections.find(
     (yr) => yr.portfolioEnd <= 0 && yr.isRetired,
   );

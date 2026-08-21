@@ -32,12 +32,39 @@ function computeMonthlyPayment(balance: number, annualRate: number, years: numbe
   return Math.round((balance * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
 }
 
-/** Merge a parsed plan section over its defaults, ignoring non-object values. */
-function mergeSection<T extends object>(defaults: T, parsed: unknown): T {
+/** Merge only values with the same primitive shape as the default. */
+function mergeValidated<T extends object>(defaults: T, parsed: unknown): T {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return defaults;
+    return { ...defaults };
   }
-  return { ...defaults, ...(parsed as Partial<T>) };
+  const source = parsed as Record<string, unknown>;
+  const result = { ...defaults } as Record<string, unknown>;
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const value = source[key];
+    if (typeof fallback === 'number') {
+      if (typeof value === 'number' && Number.isFinite(value)) result[key] = value;
+    } else if (fallback === null) {
+      if (value === null || (typeof value === 'number' && Number.isFinite(value))) {
+        result[key] = value;
+      }
+    } else if (typeof value === typeof fallback) {
+      result[key] = value;
+    }
+  }
+  return result as T;
+}
+
+function objectItems(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> =>
+          typeof item === 'object' && item !== null && !Array.isArray(item),
+      )
+    : [];
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
 }
 
 /**
@@ -46,10 +73,31 @@ function mergeSection<T extends object>(defaults: T, parsed: unknown): T {
  * missing fields get default values, arrays are taken whole from the parsed
  * plan when present, and normalization fills ids / recomputes derived fields.
  */
-function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
+export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   const defaults = createDefaultPlan();
 
-  const housing = mergeSection(defaults.housing, parsed.housing);
+  const personal = mergeValidated(defaults.personal, parsed.personal);
+  if (!['single', 'married', 'headOfHousehold'].includes(personal.filingStatus)) {
+    personal.filingStatus = defaults.personal.filingStatus;
+  }
+  personal.age = clamp(personal.age, 18, 100);
+  personal.lifeExpectancy = clamp(personal.lifeExpectancy, personal.age, 120);
+  personal.spouseAge = personal.spouseAge === null ? null : clamp(personal.spouseAge, 18, 100);
+  personal.spouseLifeExpectancy =
+    personal.spouseLifeExpectancy === null
+      ? null
+      : clamp(personal.spouseLifeExpectancy, personal.spouseAge ?? 18, 120);
+  personal.stateEffectiveTaxRate = clamp(personal.stateEffectiveTaxRate, 0, 1);
+
+  const housing = mergeValidated(defaults.housing, parsed.housing);
+  for (const key of [
+    'homeValue', 'mortgageBalance', 'mortgageRate', 'mortgageYearsLeft',
+    'propertyTaxRate', 'homeInsurance', 'maintenanceAnnual', 'downsizeHomeValue',
+    'downsizeProceedsNet',
+  ] as const) {
+    housing[key] = Math.max(housing[key], 0);
+  }
+  housing.downsizeAge = clamp(housing.downsizeAge, personal.age, 120);
   // monthlyMortgagePayment is derived; recompute rather than trusting the JSON
   housing.monthlyMortgagePayment = computeMonthlyPayment(
     housing.mortgageBalance,
@@ -57,33 +105,172 @@ function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
     housing.mortgageYearsLeft,
   );
 
-  const expenses = mergeSection(defaults.expenses, parsed.expenses);
+  const expenses = mergeValidated(defaults.expenses, parsed.expenses);
+  const parsedCategories =
+    typeof parsed.expenses === 'object' && parsed.expenses !== null
+      ? (parsed.expenses as Partial<Expenses>).categories
+      : undefined;
+  expenses.categories = Array.isArray(parsedCategories)
+    ? objectItems(parsedCategories).map((category, index) => ({
+        name:
+          typeof category.name === 'string' && category.name.trim()
+            ? category.name
+            : `Expense ${index + 1}`,
+        annual:
+          typeof category.annual === 'number' && Number.isFinite(category.annual)
+            ? Math.max(category.annual, 0)
+            : 0,
+        ...(typeof category.inflationRate === 'number' &&
+        Number.isFinite(category.inflationRate)
+          ? { inflationRate: category.inflationRate }
+          : {}),
+      }))
+    : defaults.expenses.categories.map((category) => ({ ...category }));
   expenses.totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
 
-  const assumptions = mergeSection(defaults.assumptions, parsed.assumptions);
+  const assumptions = mergeValidated(defaults.assumptions, parsed.assumptions);
   // Older plans could carry removed simulationMethod variants ('historical'/'both')
   if (assumptions.simulationMethod !== 'fixed' && assumptions.simulationMethod !== 'monteCarlo') {
     assumptions.simulationMethod = 'monteCarlo';
   }
+  if (!['constant', 'percentOfPortfolio', 'guardrails', 'vpw'].includes(assumptions.withdrawalStrategy)) {
+    assumptions.withdrawalStrategy = defaults.assumptions.withdrawalStrategy;
+  }
+  assumptions.stockAllocation = clamp(assumptions.stockAllocation, 0, 1);
+  assumptions.glidePathEndStocks = clamp(assumptions.glidePathEndStocks, 0, 1);
+  assumptions.glidePathYears = clamp(assumptions.glidePathYears, 1, 100);
+  assumptions.targetRetirementAge = clamp(assumptions.targetRetirementAge, personal.age, 100);
+  assumptions.monteCarloTrials = clamp(Math.round(assumptions.monteCarloTrials), 1, 100_000);
+  assumptions.withdrawalRate = clamp(assumptions.withdrawalRate, 0, 1);
+  assumptions.socialSecurityReduction = clamp(assumptions.socialSecurityReduction, 0, 1);
 
   return {
-    personal: mergeSection(defaults.personal, parsed.personal),
+    personal,
     // Plans saved before ids existed get ids assigned on import
     children: Array.isArray(parsed.children)
-      ? parsed.children.map((c) => ({ ...c, id: c.id || generateId() }))
+      ? objectItems(parsed.children).map((c) => {
+          const child = mergeValidated<Child>(
+            {
+              id: generateId(), name: 'Child', age: 0, collegeType: 'none', balance529: 0,
+              gradSchoolHelp: 0, rentSubsidy: 0, carHelp: 0, weddingHelp: 0,
+              downPaymentHelp: 0, supportStartAge: 22, supportEndAge: 30,
+            },
+            c,
+          );
+          if (!['inStatePublic', 'outOfStatePublic', 'private', 'none'].includes(child.collegeType)) {
+            child.collegeType = 'none';
+          }
+          return child;
+        })
       : defaults.children,
-    income: mergeSection(defaults.income, parsed.income),
-    assets: mergeSection(defaults.assets, parsed.assets),
+    income: (() => {
+      const income = mergeValidated(defaults.income, parsed.income);
+      income.earnedIncome = Math.max(income.earnedIncome, 0);
+      income.spouseEarnedIncome = Math.max(income.spouseEarnedIncome, 0);
+      income.annualRaisePercent = clamp(income.annualRaisePercent, -0.99, 1);
+      income.spouseAnnualRaisePercent = clamp(income.spouseAnnualRaisePercent, -0.99, 1);
+      income.socialSecurityAge = clamp(income.socialSecurityAge, 62, 70);
+      income.spouseSocialSecurityAge =
+        income.spouseSocialSecurityAge === null
+          ? null
+          : clamp(income.spouseSocialSecurityAge, 62, 70);
+      income.spouseRetirementAge =
+        income.spouseRetirementAge === null
+          ? null
+          : clamp(income.spouseRetirementAge, personal.spouseAge ?? 18, 100);
+      income.estimatedSSBenefit =
+        income.estimatedSSBenefit === null ? null : Math.max(income.estimatedSSBenefit, 0);
+      income.spouseSSBenefit =
+        income.spouseSSBenefit === null ? null : Math.max(income.spouseSSBenefit, 0);
+      const parsedChanges =
+        typeof parsed.income === 'object' && parsed.income !== null
+          ? (parsed.income as Partial<IncomeInfo>).incomeChanges
+          : undefined;
+      income.incomeChanges = objectItems(parsedChanges).map((change) => {
+        const normalized = mergeValidated(
+          { age: personal.age, newIncome: 0, description: '' },
+          change,
+        );
+        normalized.age = clamp(normalized.age, personal.age, 120);
+        normalized.newIncome = Math.max(normalized.newIncome, 0);
+        return normalized;
+      });
+      if (personal.spouseAge !== null && income.spouseSocialSecurityAge === null) {
+        income.spouseSocialSecurityAge = 67;
+      }
+      return income;
+    })(),
+    assets: (() => {
+      const assets = mergeValidated(defaults.assets, parsed.assets);
+      for (const key of Object.keys(assets) as Array<keyof Assets>) {
+        if (typeof assets[key] === 'number') {
+          (assets[key] as number) = Math.max(assets[key] as number, 0);
+        }
+      }
+      assets.taxableCostBasisPercent = clamp(assets.taxableCostBasisPercent, 0, 1);
+      return assets;
+    })(),
     expenses,
     housing,
     oneOffExpenses: Array.isArray(parsed.oneOffExpenses)
-      ? parsed.oneOffExpenses
+      ? objectItems(parsed.oneOffExpenses).map((expense) => {
+          const normalized = mergeValidated<OneOffExpense>(
+            {
+              id: generateId(), name: 'Expense', category: 'other', amount: 0,
+              age: personal.age, recurring: false, inflationAdjusted: true,
+            },
+            expense,
+          );
+          normalized.amount = Math.max(normalized.amount, 0);
+          normalized.age = clamp(normalized.age, personal.age, 120);
+          if (normalized.recurringEndAge !== undefined) {
+            normalized.recurringEndAge = clamp(normalized.recurringEndAge, normalized.age, 120);
+          }
+          return normalized;
+        })
       : defaults.oneOffExpenses,
     inheritances: Array.isArray(parsed.inheritances)
-      ? parsed.inheritances
+      ? objectItems(parsed.inheritances).map((inheritance) => {
+          const normalized = mergeValidated<Inheritance>(
+            {
+              id: generateId(), description: 'Inheritance', amount: 0,
+              expectedAge: personal.age, probability: 1, taxable: false,
+              isRetirementAccount: false,
+            },
+            inheritance,
+          );
+          normalized.amount = Math.max(normalized.amount, 0);
+          normalized.expectedAge = clamp(normalized.expectedAge, personal.age, 120);
+          normalized.probability = clamp(normalized.probability, 0, 1);
+          if (normalized.isRetirementAccount) normalized.taxable = false;
+          return normalized;
+        })
       : defaults.inheritances,
     stressEvents: Array.isArray(parsed.stressEvents)
-      ? parsed.stressEvents.map((e) => ({ ...e, id: e.id || generateId() }))
+      ? objectItems(parsed.stressEvents).map((event) => {
+          const normalized = mergeValidated<StressEvent>(
+            {
+              id: generateId(), type: 'custom', name: 'Stress event', description: '',
+              marketDropPercent: 0, incomeLossPercent: 0, incomeLossDurationYears: 0,
+              extraExpenseAnnual: 0, extraExpenseDurationYears: 0, inflationSpike: 0,
+              recoveryYears: 0, startAge: personal.age, enabled: true,
+            },
+            event,
+          );
+          normalized.marketDropPercent = clamp(normalized.marketDropPercent, -100, 100);
+          normalized.incomeLossPercent = clamp(normalized.incomeLossPercent, -100, 100);
+          normalized.incomeLossDurationYears = clamp(
+            Math.round(normalized.incomeLossDurationYears), 0, 100,
+          );
+          normalized.extraExpenseAnnual = Math.max(normalized.extraExpenseAnnual, 0);
+          normalized.extraExpenseDurationYears = clamp(
+            Math.round(normalized.extraExpenseDurationYears), 0, 100,
+          );
+          normalized.inflationSpike = clamp(normalized.inflationSpike, -0.99, 1);
+          normalized.recoveryYears = clamp(Math.round(normalized.recoveryYears), 0, 100);
+          normalized.startAge = clamp(normalized.startAge, personal.age, 120);
+          return normalized;
+        })
       : defaults.stressEvents,
     assumptions,
   };

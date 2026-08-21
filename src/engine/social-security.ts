@@ -3,16 +3,16 @@
 // Pure computation - no external API calls
 // ============================================================================
 
-import { SS_WAGE_BASE_2025 } from '@/data/tax-brackets';
+import { SS_WAGE_BASE_2026 } from '@/data/tax-brackets';
 
 // ---------------------------------------------------------------------------
-// 2025 PIA Bend Points
+// 2026 PIA Bend Points
 // ---------------------------------------------------------------------------
 
 // The PIA formula uses bend points applied to AIME (Average Indexed Monthly Earnings).
-// 2025 bend points:
-const BEND_POINT_1 = 1226; // 90% of first $1,226
-const BEND_POINT_2 = 7391; // 32% of $1,226 - $7,391
+// 2026 bend points:
+const BEND_POINT_1 = 1286;
+const BEND_POINT_2 = 7749;
 
 // PIA replacement rates
 const RATE_1 = 0.90; // first bend point
@@ -86,7 +86,7 @@ export function getAgeAdjustmentFactor(claimingAge: number, birthYear: number): 
 
 export function calculatePIA(averageAnnualEarnings: number): number {
   // Cap at the SS taxable wage base for the purpose of benefit calculation
-  const cappedEarnings = Math.min(averageAnnualEarnings, SS_WAGE_BASE_2025);
+  const cappedEarnings = Math.min(averageAnnualEarnings, SS_WAGE_BASE_2026);
   const aime = cappedEarnings / 12;
 
   let pia = 0;
@@ -169,4 +169,3 @@ export function applyCOLA(
 ): number {
   return annualBenefit * Math.pow(1 + colaRate, yearsFromNow);
 }
-

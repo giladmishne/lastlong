@@ -68,7 +68,10 @@ const QUICK_PRESETS: QuickPreset[] = [
 
 export default function PersonalTab() {
   const personal = usePlanStore((s) => s.plan.personal);
+  const income = usePlanStore((s) => s.plan.income);
+  const assumptions = usePlanStore((s) => s.plan.assumptions);
   const updatePersonal = usePlanStore((s) => s.updatePersonal);
+  const updateIncome = usePlanStore((s) => s.updateIncome);
   const applyLocationPreset = usePlanStore((s) => s.applyLocationPreset);
 
   const hasSpouse = personal.spouseAge !== null;
@@ -86,6 +89,11 @@ export default function PersonalTab() {
         spouseAge: personal.age - 2,
         spouseLifeExpectancy: lookupPlanningLifeExpectancy(personal.age - 2),
         filingStatus: 'married',
+      });
+      updateIncome({
+        spouseSocialSecurityAge: income.spouseSocialSecurityAge ?? 67,
+        spouseRetirementAge:
+          income.spouseRetirementAge ?? assumptions.targetRetirementAge,
       });
     }
   }
@@ -110,6 +118,13 @@ export default function PersonalTab() {
       lifeExpectancy: v.lifeExpectancy,
       spouseLifeExpectancy: v.spouseLifeExpectancy,
     });
+    if (v.spouseAge !== null) {
+      updateIncome({
+        spouseSocialSecurityAge: income.spouseSocialSecurityAge ?? 67,
+        spouseRetirementAge:
+          income.spouseRetirementAge ?? assumptions.targetRetirementAge,
+      });
+    }
   }
 
   return (

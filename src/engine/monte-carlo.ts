@@ -157,7 +157,9 @@ export interface MonteCarloParams {
   bondMean: number; // e.g. 0.04
   bondVol: number; // e.g. 0.06
   correlation: number; // stock-bond correlation, e.g. -0.2
-  stockAllocation: number; // 0-1
+  stockAllocation: number | number[]; // 0-1, optionally one allocation per year
+  /** Optional deterministic stock-return overrides (e.g. configured stress events). */
+  stockReturnOverrides?: Array<number | null>;
 
   // Starting state
   initialPortfolio: number;
@@ -221,7 +223,7 @@ function runSingleTrial(
 
   for (let year = 0; year < params.numYears; year++) {
     // Generate correlated returns
-    const { stockReturn, bondReturn } = generateCorrelatedReturns(
+    const generated = generateCorrelatedReturns(
       rng,
       params.stockMean,
       params.stockVol,
@@ -231,7 +233,11 @@ function runSingleTrial(
     );
 
     // Portfolio return based on allocation
-    const returnRate = portfolioReturn(stockReturn, bondReturn, params.stockAllocation);
+    const stockReturn = params.stockReturnOverrides?.[year] ?? generated.stockReturn;
+    const allocation = Array.isArray(params.stockAllocation)
+      ? (params.stockAllocation[year] ?? params.stockAllocation.at(-1) ?? 0)
+      : params.stockAllocation;
+    const returnRate = portfolioReturn(stockReturn, generated.bondReturn, allocation);
 
     // Cash flow for the year. D1: balance-dependent withdrawal strategies
     // compute the discretionary spend from THIS trial's start-of-year

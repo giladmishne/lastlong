@@ -66,7 +66,20 @@ export default function IncomeTab() {
                 className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
               />
             </div>
-            <p className="text-xs text-gray-500 mt-1">Gross annual salary or self-employment income</p>
+            <p className="text-xs text-gray-500 mt-1">
+              Gross annual salary or net self-employment profit
+            </p>
+            <label className="mt-2 flex items-center gap-2 text-sm text-gray-600">
+              <input
+                type="checkbox"
+                checked={income.earnedIncomeIsSelfEmployment}
+                onChange={(e) =>
+                  updateIncome({ earnedIncomeIsSelfEmployment: e.target.checked })
+                }
+                className="w-4 h-4 text-blue-600 rounded border-gray-300"
+              />
+              This is self-employment income
+            </label>
           </div>
 
           {/* Your Raise */}
@@ -99,6 +112,17 @@ export default function IncomeTab() {
                     className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                 </div>
+                <label className="mt-2 flex items-center gap-2 text-sm text-gray-600">
+                  <input
+                    type="checkbox"
+                    checked={income.spouseEarnedIncomeIsSelfEmployment}
+                    onChange={(e) =>
+                      updateIncome({ spouseEarnedIncomeIsSelfEmployment: e.target.checked })
+                    }
+                    className="w-4 h-4 text-blue-600 rounded border-gray-300"
+                  />
+                  This is self-employment income
+                </label>
               </div>
 
               <PercentInput
@@ -110,6 +134,25 @@ export default function IncomeTab() {
                 step={0.5}
                 decimals={1}
               />
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Spouse Retirement Age
+                </label>
+                <input
+                  type="number"
+                  min={personal.spouseAge ?? 18}
+                  max={100}
+                  value={income.spouseRetirementAge ?? assumptions.targetRetirementAge}
+                  onChange={(e) =>
+                    updateIncome({ spouseRetirementAge: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Household retirement spending begins after both people retire
+                </p>
+              </div>
             </>
           )}
         </div>
@@ -136,7 +179,7 @@ export default function IncomeTab() {
                   <th className="w-10" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-100 text-gray-800">
                 {income.incomeChanges.map((change, idx) => (
                   <tr key={idx} className="hover:bg-gray-50">
                     <td className="px-4 py-2">{change.age}</td>
