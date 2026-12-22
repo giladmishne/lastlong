@@ -204,7 +204,7 @@ export default function HousingTab() {
                   helpText="When you plan to sell and downsize"
                   warning={
                     housing.downsizeAge < personal.age
-                      ? 'In the past: the proceeds are ignored and your costs use the new home value'
+                      ? 'In the past, ignored. Enter your current home as Home Value.'
                       : undefined
                   }
                 />

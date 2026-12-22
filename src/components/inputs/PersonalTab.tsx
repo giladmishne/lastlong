@@ -8,10 +8,7 @@ import { COL_TIERS } from '../../data/location-presets';
 import { getStateTaxRate } from '../../data/state-taxes';
 import { lookupPlanningLifeExpectancy } from '../../data/mortality-tables';
 import { User, Heart, MapPin, Clock } from 'lucide-react';
-import { createDefaultPlan } from '../../store/defaults';
 import { IntegerInput, PercentInput, SelectInput, Toggle } from './fields';
-
-const DEFAULT_PLAN = createDefaultPlan();
 
 const US_STATES = [
   'Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut',
@@ -98,8 +95,8 @@ function applyQuickPreset(preset: QuickPreset) {
           spouseAge: preset.spouseAge,
           filingStatus: hasSpouse ? 'married' : 'single',
           lifeExpectancy: Math.max(plan.personal.lifeExpectancy, preset.age + 1),
-          spouseLifeExpectancy: hasSpouse
-            ? (plan.personal.spouseLifeExpectancy ?? DEFAULT_PLAN.personal.lifeExpectancy)
+          spouseLifeExpectancy: preset.spouseAge !== null
+            ? (plan.personal.spouseLifeExpectancy ?? lookupPlanningLifeExpectancy(preset.spouseAge))
             : null,
         },
         income: {
@@ -129,7 +126,7 @@ function LifeExpectancyInput({
   value: number;
   onChange: (v: number) => void;
 }) {
-  const estimate = Math.max(lookupPlanningLifeExpectancy(age), age + 1);
+  const suggested = lookupPlanningLifeExpectancy(age);
   return (
     <div>
       <IntegerInput
@@ -138,14 +135,14 @@ function LifeExpectancyInput({
         onChange={onChange}
         min={age + 1}
         max={120}
-        helpText={`Actuarial estimate at age ${age}: ${estimate}. Planning for longer is safer.`}
+        helpText={`Suggested planning age: ${suggested} (about a 1 in 10 chance of living longer). We suggest at least 95.`}
       />
       <button
         type="button"
-        onClick={() => onChange(estimate)}
+        onClick={() => onChange(suggested)}
         className="mt-1 text-xs text-blue-600 hover:text-blue-800 underline"
       >
-        Use {estimate}
+        Use {suggested}
       </button>
     </div>
   );
@@ -161,7 +158,7 @@ export default function PersonalTab() {
 
   const hasSpouse = personal.spouseAge !== null;
   const spouseLifeExpectancy =
-    personal.spouseLifeExpectancy ?? DEFAULT_PLAN.personal.lifeExpectancy;
+    personal.spouseLifeExpectancy ?? lookupPlanningLifeExpectancy(personal.spouseAge ?? personal.age);
   const [activeCol, setActiveCol] = useState<string | null>(null);
 
   function handleHasSpouseToggle(checked: boolean) {
@@ -175,7 +172,7 @@ export default function PersonalTab() {
       const spouseAge = Math.max(18, personal.age - 2);
       updatePersonal({
         spouseAge,
-        spouseLifeExpectancy: Math.max(DEFAULT_PLAN.personal.lifeExpectancy, spouseAge + 1),
+        spouseLifeExpectancy: lookupPlanningLifeExpectancy(spouseAge),
         filingStatus: 'married',
       });
       updateIncome({

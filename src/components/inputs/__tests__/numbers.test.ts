@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commitNumber, parseNumber } from '../numbers';
+import { commitNumber, parseNumber, shiftEndAge } from '../numbers';
 
 describe('parseNumber', () => {
   it.each([
@@ -59,9 +59,29 @@ describe('commitNumber', () => {
     expect(result.note).toMatch(/kept the previous value/);
   });
 
+  it('reads a comma as the decimal point where asked', () => {
+    const percent = { min: 0, max: 100, decimalComma: true };
+    expect(commitNumber('0,5', percent).value).toBe(0.5);
+    expect(commitNumber('0.5%', percent).value).toBe(0.5);
+    expect(commitNumber('1,234.5', percent).value).toBeUndefined();
+    expect(commitNumber('1,234', { min: 0, max: Infinity }).value).toBe(1234);
+  });
+
   it('uses the empty value only where one is given', () => {
     expect(commitNumber(' ', { ...age, emptyValue: null })).toEqual({ value: null, note: null });
     expect(commitNumber('', { ...age, emptyValue: 0 })).toEqual({ value: 0, note: null });
     expect(commitNumber('', age).value).toBeUndefined();
+  });
+});
+
+describe('shiftEndAge', () => {
+  it('keeps the length when the start moves either way', () => {
+    expect(shiftEndAge(45, 47, 60)).toBe(62);
+    expect(shiftEndAge(60, 62, 45)).toBe(47);
+    expect(shiftEndAge(50, 50, 55)).toBe(55);
+  });
+
+  it('stops at 120', () => {
+    expect(shiftEndAge(50, 59, 115)).toBe(120);
   });
 });

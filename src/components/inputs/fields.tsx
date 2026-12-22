@@ -99,7 +99,8 @@ function NumericField({
         <input
           id={id}
           type="text"
-          inputMode="decimal"
+          // The iPhone decimal keypad has no minus key
+          inputMode={rules.min < 0 ? 'text' : 'decimal'}
           autoComplete="off"
           aria-describedby={`${id}-text`}
           placeholder={placeholder}
@@ -165,7 +166,13 @@ export function PercentInput({
       {...field}
       value={value === null ? null : parseFloat((value * 100).toFixed(3))}
       onCommit={(v) => (onChange as (v: number | null) => void)(v === null ? null : v / 100)}
-      rules={{ min, max, emptyValue: optional ? null : undefined, format: (v) => `${v}%` }}
+      rules={{
+        min,
+        max,
+        decimalComma: true,
+        emptyValue: optional ? null : undefined,
+        format: (v) => `${v}%`,
+      }}
       suffix="%"
     />
   );

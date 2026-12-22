@@ -147,14 +147,14 @@ export default function AssetsTab() {
             label="401(k) Contribution"
             value={assets.annual401kContribution}
             onChange={(v) => updateAssets({ annual401kContribution: v })}
-            helpText="2026 limit: $24,500 ($32,500 if 50+)"
+            helpText="2027 limit: $25,500 ($34,000 at 50+, $37,250 at 60-63)"
           />
 
           <CurrencyInput
             label="Roth IRA Contribution"
             value={assets.annualRothContribution}
             onChange={(v) => updateAssets({ annualRothContribution: v })}
-            helpText="2026 limit: $7,500 ($8,600 if 50+)"
+            helpText="2027 limit: $7,500 ($8,600 at 50+)"
           />
 
           <CurrencyInput
@@ -168,7 +168,7 @@ export default function AssetsTab() {
             label="HSA Contribution"
             value={assets.annualHSAContribution}
             onChange={(v) => updateAssets({ annualHSAContribution: v })}
-            helpText="2026 limit: $4,400 individual / $8,750 family"
+            helpText="2027 limit: $4,500 individual / $9,000 family, plus $1,000 at 55+"
           />
         </div>
 

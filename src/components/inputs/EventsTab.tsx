@@ -21,6 +21,7 @@ import {
   TextInput,
   Toggle,
 } from './fields';
+import { shiftEndAge } from './numbers';
 
 const PRESET_EMOJI: Record<string, string> = {
   relocation: '📦',
@@ -113,7 +114,7 @@ function OneOffExpenseCard({ expense, currentAge }: { expense: OneOffExpense; cu
           onChange={(age) =>
             update({
               age,
-              ...(expense.recurring && { recurringEndAge: Math.max(lastAge, age) }),
+              ...(expense.recurring && { recurringEndAge: shiftEndAge(expense.age, lastAge, age) }),
             })
           }
           min={currentAge}
@@ -413,7 +414,7 @@ function StressEventCard({
           max={100}
           warning={
             event.startAge < currentAge
-              ? 'In the past: the market drop is ignored, other effects count only while they last'
+              ? 'In the past: no market drop or rebound, and other effects count only while they last'
               : undefined
           }
         />

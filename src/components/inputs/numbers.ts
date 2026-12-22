@@ -22,6 +22,8 @@ export interface NumberRules {
   min: number;
   max: number;
   integer?: boolean;
+  /** Read a comma as the decimal point ("0,5"), for values too small to need separators. */
+  decimalComma?: boolean;
   /** Value for an emptied field; leave undefined when the field needs a number. */
   emptyValue?: number | null;
   /** How bounds are written in the note. */
@@ -35,10 +37,10 @@ export interface NumberRules {
  */
 export function commitNumber(
   raw: string,
-  { min, max, integer = false, emptyValue, format = String }: NumberRules,
+  { min, max, integer = false, decimalComma = false, emptyValue, format = String }: NumberRules,
 ): { value: number | null | undefined; note: string | null } {
   if (raw.trim() === '' && emptyValue !== undefined) return { value: emptyValue, note: null };
-  const parsed = parseNumber(raw);
+  const parsed = parseNumber(decimalComma ? raw.replace(',', '.') : raw);
   if (parsed === null) {
     return { value: undefined, note: 'Not a number we can read; kept the previous value.' };
   }
@@ -46,4 +48,9 @@ export function commitNumber(
   if (value < min) return { value: min, note: `Raised to the minimum, ${format(min)}.` };
   if (value > max) return { value: max, note: `Lowered to the maximum, ${format(max)}.` };
   return { value, note: null };
+}
+
+/** End age of a yearly expense after its start moves: it keeps its length, up to age 120. */
+export function shiftEndAge(startAge: number, endAge: number, newStartAge: number): number {
+  return Math.min(newStartAge + (endAge - startAge), 120);
 }
