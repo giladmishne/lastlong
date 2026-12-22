@@ -20,6 +20,7 @@ import ProjectionTable from '../components/outputs/ProjectionTable';
 import ScenarioComparison from '../components/outputs/ScenarioComparison';
 import ExportButton from '../components/outputs/ExportButton';
 import InputsSummary from '../components/outputs/InputsSummary';
+import DollarsToggle from '../components/outputs/DollarsToggle';
 
 // The chart components pull in recharts; load them lazily so the library
 // stays out of the initial bundle (they only render after Calculate).
@@ -366,6 +367,7 @@ function ResultsView() {
         <ExportButton />
       </div>
 
+      <DollarsToggle />
       <SummaryDashboard />
 
       <section>
