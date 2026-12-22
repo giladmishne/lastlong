@@ -157,7 +157,7 @@ export interface Inheritance {
   expectedAge: number; // age when you expect to receive it
   probability: number; // 0-1, likelihood
   taxable: boolean; // whether a non-retirement inheritance is taxable on receipt
-  isRetirementAccount: boolean; // deposited into traditional balance; taxable when withdrawn
+  isRetirementAccount: boolean; // kept separate, paid out over ten years; taxable when withdrawn
 }
 
 // ---------------------------------------------------------------------------
@@ -292,14 +292,19 @@ export interface YearProjection {
   effectiveTaxRate: number;
   // Tax detail: income composition
   ordinaryIncome: number;
-  longTermCapitalGains: number;
+  longTermCapitalGains: number; // realized gains and qualified dividends
   taxableSocialSecurity: number;
   // Portfolio
   portfolioStart: number;
   portfolioGrowth: number;
   portfolioWithdrawals: number;
   portfolioContributions: number; // planned contributions + surplus redeposited into taxable
-  /** Lump sums deposited into investment accounts this year (inheritance + downsize proceeds). */
+  /** Paid into 529 plans this year. 529 balances are not part of the portfolio. */
+  contributions529: number;
+  /**
+   * Lump sums deposited into investment accounts this year: inheritances, downsize
+   * proceeds, and 529 money left over after college.
+   */
   lumpSumAdditions: number;
   portfolioEnd: number;
   // In today's dollars
@@ -310,7 +315,7 @@ export interface YearProjection {
   totalIncomeReal: number;
   // Breakdown by account
   taxableBalance: number;
-  traditionalBalance: number;
+  traditionalBalance: number; // includes inherited retirement accounts
   rothBalance: number;
   hsaBalance: number;
   cashBalance: number;

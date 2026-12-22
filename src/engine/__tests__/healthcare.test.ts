@@ -1,14 +1,38 @@
 import { describe, expect, it } from 'vitest';
 
-import { isMedicaidExpansionState, projectedHealthcareCost } from '@/engine/healthcare';
+import {
+  getAcaPremium,
+  getIrmaaSurcharge,
+  getModeledHealthcareCosts,
+  isMedicaidExpansionState,
+} from '@/engine/healthcare';
 import type { HealthcareOptions } from '@/engine/healthcare';
+import type { FilingStatus } from '@/data/tax-brackets';
 
 const FPL_1 = 15_960;
 const FULL_PREMIUM_AT_40 = 703 * 12; // KFF 2027 national benchmark
 const OOP_AT_40 = 2_500;
 
-const singleCost = (age: number, income: number, options?: HealthcareOptions) =>
-  projectedHealthcareCost(age, null, income, 1, 'single', 1, 1, options);
+interface Options extends Partial<HealthcareOptions> {
+  irmaaIncome?: number;
+}
+
+function householdCost(
+  age: number,
+  spouseAge: number | null,
+  income: number,
+  householdSize: number,
+  filingStatus: FilingStatus,
+  { irmaaIncome = income, ...options }: Options = {},
+) {
+  const costs = getModeledHealthcareCosts(age, spouseAge, householdSize, filingStatus, 1, 1, {
+    childAges: [], assumeMedicaid: true, isExpansionState: true, ...options,
+  });
+  return costs.baseCost + getIrmaaSurcharge(costs, irmaaIncome) + getAcaPremium(costs, income);
+}
+
+const singleCost = (age: number, income: number, options?: Options) =>
+  householdCost(age, null, income, 1, 'single', options);
 
 describe('ACA premiums', () => {
   it('follows the federal age curve: age 64 costs 3 / 1.278 of age 40', () => {
@@ -33,10 +57,10 @@ describe('ACA premiums', () => {
 });
 
 describe('low incomes', () => {
-  const premium = (fplShare: number, options?: HealthcareOptions) =>
+  const premium = (fplShare: number, options?: Options) =>
     singleCost(40, FPL_1 * fplShare, options) - OOP_AT_40;
 
-  it('treats income under 100% FPL as Medicaid by default', () => {
+  it('treats income under 100% FPL as Medicaid when assumed', () => {
     expect(premium(0.9)).toBeCloseTo(FULL_PREMIUM_AT_40 * 0.1, 6);
     expect(premium(1.2)).toBeCloseTo(FPL_1 * 1.2 * 0.0215, 6);
   });
@@ -65,7 +89,7 @@ describe('children', () => {
 
   it('covers children after both parents are on Medicare', () => {
     const cost = (childAges: number[]) =>
-      projectedHealthcareCost(66, 67, 150_000, 3, 'married', 1, 1, { childAges });
+      householdCost(66, 67, 150_000, 3, 'married', { childAges });
     expect(cost([24])).toBeGreaterThan(cost([]) + 6_000);
   });
 });
@@ -83,5 +107,14 @@ describe('Medicare', () => {
     const base = singleCost(70, 50_000);
     expect(singleCost(70, 50_000, { irmaaIncome: 499_999 }) - base).toBeCloseTo(548.9 * 12, 6);
     expect(singleCost(70, 50_000, { irmaaIncome: 500_000 }) - base).toBeCloseTo(598.8 * 12, 6);
+  });
+
+  it('lets an HSA pay Part B, Part D and out-of-pocket costs, but not Medigap or ACA premiums', () => {
+    // 209.40 + 36 a month in premiums and $3,000 out of pocket; 5,500 out of pocket at 60
+    const costs = getModeledHealthcareCosts(70, 60, 2, 'married', 1, 1, {
+      childAges: [], assumeMedicaid: true, isExpansionState: true,
+    });
+    expect(costs.hsaQualified).toBeCloseTo(245.4 * 12 + 3_000 + 5_500, 6);
+    expect(costs.baseCost - costs.hsaQualified).toBeCloseTo(220 * 12, 6);
   });
 });

@@ -86,33 +86,6 @@ export function calculatePIA(averageAnnualEarnings: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Estimate Annual SS Benefit
-//
-// Takes average annual earnings and claiming age, returns annual benefit
-// in today's dollars (before COLA adjustments).
-// ---------------------------------------------------------------------------
-
-export function estimateSSBenefit(
-  averageAnnualEarnings: number,
-  claimingAge: number,
-  birthYear: number = 1960,
-): number {
-  if (averageAnnualEarnings <= 0) return 0;
-
-  // SS cannot be claimed before 62: clamp instead of silently paying $0
-  const effectiveClaimingAge = Math.max(claimingAge, 62);
-
-  const pia = calculatePIA(averageAnnualEarnings);
-  const adjustmentFactor = getAgeAdjustmentFactor(effectiveClaimingAge, birthYear);
-
-  // Monthly benefit adjusted for claiming age
-  const monthlyBenefit = pia * adjustmentFactor;
-
-  // Return annual benefit
-  return Math.round(monthlyBenefit * 12 * 100) / 100;
-}
-
-// ---------------------------------------------------------------------------
 // Benefit from an Earnings Record
 //
 // SSA averages the highest 35 years of wage-indexed earnings, counting missing
@@ -152,16 +125,6 @@ export function estimateAnnualPIA(record: EarningsRecord): number {
     .slice(0, BENEFIT_YEARS)
     .reduce((sum, earnings) => sum + earnings, 0);
   return calculatePIA(topYearsTotal / BENEFIT_YEARS) * 12;
-}
-
-/** Annual retirement benefit from an earnings record, adjusted for claiming age. */
-export function estimateSSBenefitFromRecord(
-  record: EarningsRecord,
-  claimingAge: number,
-  birthYear: number,
-): number {
-  // SS cannot be claimed before 62: clamp instead of silently paying $0
-  return estimateAnnualPIA(record) * getAgeAdjustmentFactor(Math.max(claimingAge, 62), birthYear);
 }
 
 // ---------------------------------------------------------------------------

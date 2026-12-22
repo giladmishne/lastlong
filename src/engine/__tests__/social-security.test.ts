@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   calculatePIA,
   estimateAnnualPIA,
-  estimateSSBenefitFromRecord,
   getAgeAdjustmentFactor,
   getEarningsTestWithholding,
   getSpousalTopUp,
@@ -64,7 +63,7 @@ describe('earnings record', () => {
 
   it('pays someone who has already stopped working', () => {
     const record = { yearsWorked: 35, averagePastEarnings: 60_000, futureEarnings: [] };
-    expect(estimateSSBenefitFromRecord(record, 62, BORN_1965)).toBeCloseTo(2_377.2 * 12 * 0.7, 6);
+    expect(estimateAnnualPIA(record)).toBeCloseTo(2_377.2 * 12, 6);
   });
 
   it('needs ten years of work', () => {

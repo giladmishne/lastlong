@@ -72,18 +72,21 @@ const PREMIUM_CAP_BRACKETS: PremiumCapBracket[] = [
   { minFPLPercent: 150, maxFPLPercent: 200, initialPercent: 0.043, finalPercent: 0.0678 },
   { minFPLPercent: 200, maxFPLPercent: 250, initialPercent: 0.0678, finalPercent: 0.0866 },
   { minFPLPercent: 250, maxFPLPercent: 300, initialPercent: 0.0866, finalPercent: 0.1022 },
-  { minFPLPercent: 300, maxFPLPercent: 400.000001, initialPercent: 0.1022, finalPercent: 0.1022 },
+  { minFPLPercent: 300, maxFPLPercent: 400, initialPercent: 0.1022, finalPercent: 0.1022 },
 ];
 
-function getApplicablePremiumPercentage(fplPercent: number): number | null {
+const MAX_SUBSIDY_FPL_PERCENT = 400;
+
+/** Share of income the subsidized premium is capped at; the end brackets extend outward. */
+function getApplicablePremiumPercentage(fplPercent: number): number {
   for (const bracket of PREMIUM_CAP_BRACKETS) {
-    if (fplPercent >= bracket.minFPLPercent && fplPercent < bracket.maxFPLPercent) {
+    if (fplPercent < bracket.maxFPLPercent) {
       const width = bracket.maxFPLPercent - bracket.minFPLPercent;
-      const progress = width > 0 ? (fplPercent - bracket.minFPLPercent) / width : 0;
+      const progress = Math.max((fplPercent - bracket.minFPLPercent) / width, 0);
       return bracket.initialPercent + (bracket.finalPercent - bracket.initialPercent) * progress;
     }
   }
-  return null;
+  return PREMIUM_CAP_BRACKETS[PREMIUM_CAP_BRACKETS.length - 1].finalPercent;
 }
 
 // States that have not expanded Medicaid to adults up to 138% FPL
@@ -94,52 +97,6 @@ const NON_EXPANSION_STATES = new Set([
 /** Whether a state (code or full name) covers adults up to 138% FPL under Medicaid. */
 export function isMedicaidExpansionState(state: string): boolean {
   return !NON_EXPANSION_STATES.has(getStateCode(state) ?? '');
-}
-
-/**
- * Household ACA premium after the subsidy. Married households get ONE
- * subsidy: the summed benchmark premiums of everyone on the plan are compared
- * against a single household income cap.
- *
- * Low incomes:
- * - assumeMedicaid true: below 100% FPL, Medicaid covers all but 10% of the
- *   benchmark premium.
- * - assumeMedicaid false: full unsubsidized premium below 100% FPL, and below
- *   138% FPL in Medicaid expansion states. From 2027 expansion adults must
- *   meet a work requirement, and anyone who is refused Medicaid for that
- *   reason is also barred from the premium subsidy.
- *
- * @param benchmarkAnnual - summed household benchmark premiums, today's dollars
- * @param nominalIncome - household MAGI in nominal (future) dollars
- * @param realIncome - household MAGI deflated to today's dollars
- */
-function getACAHouseholdPremium(
-  benchmarkAnnual: number,
-  nominalIncome: number,
-  realIncome: number,
-  householdSize: number,
-  healthcarePriceLevel: number,
-  assumeMedicaid: boolean,
-  isExpansionState: boolean,
-): number {
-  const fplPercent = (realIncome / getFederalPovertyLevel(householdSize)) * 100;
-
-  // Unsubsidized benchmark premium grows with healthcare inflation
-  const benchmarkNominal = benchmarkAnnual * healthcarePriceLevel;
-
-  if (assumeMedicaid) {
-    if (fplPercent < 100) return benchmarkNominal * 0.1;
-  } else if (fplPercent < (isExpansionState ? 138 : 100)) {
-    return benchmarkNominal;
-  }
-
-  const premiumCapPercent = getApplicablePremiumPercentage(fplPercent);
-  if (premiumCapPercent === null) return benchmarkNominal;
-
-  // The subsidy caps the premium at a % of NOMINAL income, so a capped
-  // premium tracks general inflation (via income), not healthcare inflation.
-  const maxContribution = nominalIncome * premiumCapPercent;
-  return Math.min(benchmarkNominal, maxContribution);
 }
 
 // ---------------------------------------------------------------------------
@@ -185,95 +142,159 @@ function getIRMAABracket(realIncome: number, filingStatus: FilingStatus): IRMAAB
   return brackets.find((bracket) => realIncome <= bracket.magiMax) ?? topBracket;
 }
 
-// Per-person Medicare cost. Each beneficiary pays their own premiums and
-// IRMAA surcharge (based on household MAGI). Premium dollars — including the
-// IRMAA surcharge amounts, which track the Part B premium — grow with
-// healthcare inflation.
-function getMedicareCost(
-  realIncome: number,
-  filingStatus: FilingStatus,
-  healthcarePriceLevel: number,
-): number {
-  const irmaa = getIRMAABracket(realIncome, filingStatus);
-
-  const monthlyTotal =
-    MEDICARE_PART_B_STANDARD +
-    irmaa.partBMonthly +
-    MEDICARE_PART_D_AVERAGE +
-    irmaa.partDMonthly +
-    MEDIGAP_AVERAGE;
-
-  return (monthlyTotal * 12 + MEDICARE_ANNUAL_OOP) * healthcarePriceLevel;
-}
-
 // ---------------------------------------------------------------------------
-// Main Healthcare Cost Function (household-level, for a future year)
+// Household Healthcare Costs for a Future Year
 //
-// Covers the primary person, spouse and children (if any): Medicare for those
-// 65+, ACA + out-of-pocket for those under 65. The household computes ONE ACA
-// premium subsidy against a single household income cap.
+// getModeledHealthcareCosts() covers the primary person, spouse and children:
+// Medicare for those 65+, ACA + out-of-pocket for those under 65. It works out
+// everything that does not depend on income, once per plan year. The two
+// income-based parts, getIrmaaSurcharge() and getAcaPremium(), are added per
+// simulated year.
 // ---------------------------------------------------------------------------
+
+/** Nominal amounts for one household and year. */
+export interface HealthcareCosts {
+  /** Costs that do not depend on income. */
+  baseCost: number;
+  /**
+   * The part of baseCost an HSA can pay tax-free: out-of-pocket costs and Medicare
+   * Part B and D, but not Medigap or ACA premiums. IRMAA surcharges qualify too.
+   */
+  hsaQualified: number;
+  /** People who pay the IRMAA surcharge. */
+  medicareEnrollees: number;
+  /** Full-price ACA premium for everyone on an ACA plan; 0 = nobody. */
+  acaBenchmark: number;
+  /** Federal poverty level for the household. */
+  povertyLevel: number;
+  /** Premium subsidies need a MAGI of at least this much. */
+  subsidyFloor: number;
+  /** ACA premium below subsidyFloor. */
+  premiumBelowFloor: number;
+  filingStatus: FilingStatus;
+  priceLevel: number;
+  healthcarePriceLevel: number;
+}
 
 export interface HealthcareOptions {
   /** Ages of children on the family's plan; ages 26 and up are ignored. */
-  childAges?: readonly number[];
-  /** Household MAGI from two years earlier (nominal), for IRMAA; defaults to acaIncome. */
-  irmaaIncome?: number;
-  /** Whether income below 100% FPL means Medicaid; see getACAHouseholdPremium. Default true. */
-  assumeMedicaid?: boolean;
-  /** From isMedicaidExpansionState; only matters when assumeMedicaid is false. Default true. */
-  isExpansionState?: boolean;
+  childAges: readonly number[];
+  /**
+   * Income below 100% FPL:
+   * - true: Medicaid covers all but 10% of the benchmark premium.
+   * - false: full unsubsidized premium, and below 138% FPL too in Medicaid
+   *   expansion states. From 2027 expansion adults must meet a work requirement,
+   *   and anyone who is refused Medicaid for that reason is also barred from the
+   *   premium subsidy.
+   */
+  assumeMedicaid: boolean;
+  /** From isMedicaidExpansionState; only matters when assumeMedicaid is false. */
+  isExpansionState: boolean;
 }
 
-/**
- * @param acaIncome - Household MAGI for the year of coverage (nominal). The
- *   subsidy is settled on the tax return, so pass the current year's MAGI.
- */
-export function projectedHealthcareCost(
+export function getModeledHealthcareCosts(
   age: number,
   spouseAge: number | null,
-  acaIncome: number,
   householdSize: number,
   filingStatus: FilingStatus,
   healthcarePriceLevel: number,
   priceLevel: number,
-  options: HealthcareOptions = {},
-): number {
-  const { irmaaIncome = acaIncome, assumeMedicaid = true, isExpansionState = true } = options;
-
-  let total = 0;
-  let acaBenchmarkAnnual = 0; // household pool of benchmark premiums (today's dollars)
+  { childAges, assumeMedicaid, isExpansionState }: HealthcareOptions,
+): HealthcareCosts {
+  // Today's dollars
+  let outOfPocket = 0;
+  let acaBenchmark = 0;
+  let medicareEnrollees = 0;
 
   const adultAges = spouseAge != null ? [age, spouseAge] : [age];
   for (const adultAge of adultAges) {
     if (adultAge >= 65) {
-      total += getMedicareCost(irmaaIncome / priceLevel, filingStatus, healthcarePriceLevel);
+      medicareEnrollees++;
+      outOfPocket += MEDICARE_ANNUAL_OOP;
     } else {
-      acaBenchmarkAnnual += getBenchmarkAnnualPremium(adultAge);
-      total += getAnnualOOP(adultAge) * healthcarePriceLevel;
+      acaBenchmark += getBenchmarkAnnualPremium(adultAge);
+      outOfPocket += getAnnualOOP(adultAge);
     }
   }
 
   // Insurers charge for at most three children under 21
   let chargedUnder21 = 0;
-  for (const childAge of options.childAges ?? []) {
+  for (const childAge of childAges) {
     if (childAge >= 26) continue;
-    total += CHILD_ANNUAL_OOP * healthcarePriceLevel;
+    outOfPocket += CHILD_ANNUAL_OOP;
     if (childAge < 21 && ++chargedUnder21 > 3) continue;
-    acaBenchmarkAnnual += getBenchmarkAnnualPremium(childAge);
+    acaBenchmark += getBenchmarkAnnualPremium(childAge);
   }
 
-  if (acaBenchmarkAnnual > 0) {
-    total += getACAHouseholdPremium(
-      acaBenchmarkAnnual,
-      acaIncome,
-      acaIncome / priceLevel,
-      householdSize,
-      healthcarePriceLevel,
-      assumeMedicaid,
-      isExpansionState,
-    );
-  }
+  const qualified =
+    outOfPocket + medicareEnrollees * (MEDICARE_PART_B_STANDARD + MEDICARE_PART_D_AVERAGE) * 12;
+  const povertyLevel = getFederalPovertyLevel(householdSize) * priceLevel;
+  const acaBenchmarkNominal = acaBenchmark * healthcarePriceLevel;
+  return {
+    baseCost: (qualified + medicareEnrollees * MEDIGAP_AVERAGE * 12) * healthcarePriceLevel,
+    hsaQualified: qualified * healthcarePriceLevel,
+    medicareEnrollees,
+    acaBenchmark: acaBenchmarkNominal,
+    povertyLevel,
+    subsidyFloor: povertyLevel * (!assumeMedicaid && isExpansionState ? 1.38 : 1),
+    premiumBelowFloor: acaBenchmarkNominal * (assumeMedicaid ? 0.1 : 1),
+    filingStatus,
+    priceLevel,
+    healthcarePriceLevel,
+  };
+}
 
-  return total;
+/** Healthcare entered by the user as one nominal amount, which an HSA can or cannot pay. */
+export function getEnteredHealthcareCosts(amount: number, hsaCanPay: boolean): HealthcareCosts {
+  return {
+    baseCost: amount,
+    hsaQualified: hsaCanPay ? amount : 0,
+    medicareEnrollees: 0,
+    acaBenchmark: 0,
+    povertyLevel: 0,
+    subsidyFloor: 0,
+    premiumBelowFloor: 0,
+    filingStatus: 'single',
+    priceLevel: 1,
+    healthcarePriceLevel: 1,
+  };
+}
+
+/**
+ * IRMAA surcharges for everyone on Medicare. Each beneficiary pays their own,
+ * based on household MAGI from two years earlier (nominal). The amounts track the
+ * Part B premium, so they grow with healthcare inflation.
+ */
+export function getIrmaaSurcharge(costs: HealthcareCosts, magiTwoYearsAgo: number): number {
+  if (costs.medicareEnrollees === 0) return 0;
+  const irmaa = getIRMAABracket(magiTwoYearsAgo / costs.priceLevel, costs.filingStatus);
+  return (
+    (irmaa.partBMonthly + irmaa.partDMonthly) *
+    12 *
+    costs.medicareEnrollees *
+    costs.healthcarePriceLevel
+  );
+}
+
+/**
+ * ACA premium with the subsidy, for a MAGI within the subsidy range. Married
+ * households get ONE subsidy: the summed benchmark premiums are compared against a
+ * single cap. The cap is a % of NOMINAL income, so a capped premium tracks
+ * general inflation (via income), not healthcare inflation.
+ */
+export function getSubsidizedAcaPremium(costs: HealthcareCosts, magi: number): number {
+  if (costs.acaBenchmark === 0) return 0; // nobody on an ACA plan
+  const cap = magi * getApplicablePremiumPercentage((magi / costs.povertyLevel) * 100);
+  return Math.min(costs.acaBenchmark, cap);
+}
+
+/**
+ * Household ACA premium. The subsidy is settled on the tax return, so `magi` is
+ * the MAGI (nominal) of the year of coverage.
+ */
+export function getAcaPremium(costs: HealthcareCosts, magi: number): number {
+  if (costs.acaBenchmark === 0) return 0;
+  if (magi < costs.subsidyFloor) return costs.premiumBelowFloor;
+  if (magi > (costs.povertyLevel * MAX_SUBSIDY_FPL_PERCENT) / 100) return costs.acaBenchmark;
+  return getSubsidizedAcaPremium(costs, magi);
 }

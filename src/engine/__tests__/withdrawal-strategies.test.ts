@@ -112,6 +112,7 @@ describe('deterministic withdrawal strategies', () => {
     const plan = retiredPlan();
     plan.assumptions.withdrawalStrategy = 'guardrails';
     plan.assumptions.nominalReturnRate = 0.12; // boom: rate falls below 0.8x initial
+    plan.personal.lifeExpectancy = 95;
 
     const { projections } = runFullSimulation(plan);
     const ratios = projections

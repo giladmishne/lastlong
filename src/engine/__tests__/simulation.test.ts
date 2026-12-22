@@ -123,7 +123,7 @@ describe('properties of the simulation', { timeout: 60_000 }, () => {
     const plan = makePlan((p) => {
       clearAssets(p);
       p.income.earnedIncome = 350_000;
-      p.assets.annualRothContribution = 100_000;
+      p.assets.annualRothContribution = 1_000_000; // all savings go here, so taxes stay the same
       p.assumptions.monteCarloTrials = 200;
       p.expenses.retirementSpendingPercent = 140;
     });
@@ -262,7 +262,9 @@ describe('stress events', () => {
       const spike = y.age >= startAge && y.age < startAge + 5 ? 0.06 : 0;
       const next = years[i + 1];
       expect(next.priceIndex / y.priceIndex).toBeCloseTo(1.03 + spike, 10);
-      expect(next.healthcarePriceIndex / y.healthcarePriceIndex).toBeCloseTo(1.055 + spike, 10);
+      expect(
+        next.retiredHealthcare.healthcarePriceLevel / y.retiredHealthcare.healthcarePriceLevel,
+      ).toBeCloseTo(1.055 + spike, 10);
     });
   });
 
@@ -276,12 +278,11 @@ describe('stress events', () => {
   });
 
   it('gives money invested after a crash none of an overlapping recovery', () => {
-    // $100k a year into stocks that return 0%. A -40% crash now loses 40% of the
-    // first $100k; everything else is bought at the bottom or recovers in full.
+    // All savings go into stocks that return 0%, in a Roth so taxes stay the same
     const endAfterSixYears = (events: StressEvent[]) => {
       const plan = makePlan((p) => {
         clearAssets(p);
-        p.assets.annualRothContribution = 100_000;
+        p.assets.annualRothContribution = 1_000_000;
         p.income.earnedIncome = 400_000;
         p.assumptions.stockAllocation = 1;
         p.stressEvents = events;
@@ -308,7 +309,10 @@ describe('stress events', () => {
       p.stressEvents = [crash()];
     });
     const { projections } = runFullSimulation(plan);
-    expect(projections.every((p) => p.longTermCapitalGains === 0)).toBe(true);
+    // Only the 1.5% dividends are taxed, no realized gains
+    for (const p of projections) {
+      expect(p.longTermCapitalGains).toBeLessThanOrEqual(p.portfolioStart * 0.015 + 1);
+    }
   });
 });
 
@@ -415,12 +419,12 @@ describe('plan ages that are already in the past', () => {
       plan.housing.downsizeAge = age;
       plan.housing.downsizeProceedsNet = 200_000;
     };
-    // 1.2% tax on the $500k home (or $300k after moving), $2k insurance, $8k upkeep
+    // 1.2% tax on the $500k home, $2k insurance, $8k upkeep; 60% of it for a $300k home
     const past = scheduleFor(downsizeAt(58));
     expect(past[0].housing).toBeCloseTo(16_000, 6);
     expect(past.every((y) => y.downsizeProceeds === 0)).toBe(true);
     const today = scheduleFor(downsizeAt(60));
-    expect(today[0].housing).toBeCloseTo(13_600, 6);
+    expect(today[0].housing).toBeCloseTo(9_600, 6);
     expect(today[0].downsizeProceeds).toBe(200_000);
   });
 
