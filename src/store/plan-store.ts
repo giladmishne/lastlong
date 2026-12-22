@@ -17,6 +17,7 @@ import type {
 import { DEFAULT_EXPENSE_CATEGORIES } from '../engine/types';
 import type { LocationTierPreset } from '../data/location-presets';
 import { createDefaultPlan } from './defaults';
+import { runSimulationAsync } from '../engine/run-async';
 
 /** Generate a unique id for list items (children, events, expenses). */
 export function generateId(): string {
@@ -88,12 +89,14 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
       ? null
       : clamp(personal.spouseLifeExpectancy, personal.spouseAge ?? 18, 120);
   personal.stateEffectiveTaxRate = clamp(personal.stateEffectiveTaxRate, 0, 1);
+  personal.stateRetirementTaxRate =
+    personal.stateRetirementTaxRate === null ? null : clamp(personal.stateRetirementTaxRate, 0, 1);
 
   const housing = mergeValidated(defaults.housing, parsed.housing);
   for (const key of [
     'homeValue', 'mortgageBalance', 'mortgageRate', 'mortgageYearsLeft',
     'propertyTaxRate', 'homeInsurance', 'maintenanceAnnual', 'downsizeHomeValue',
-    'downsizeProceedsNet',
+    'downsizeProceedsNet', 'annualRent',
   ] as const) {
     housing[key] = Math.max(housing[key], 0);
   }
@@ -126,7 +129,18 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           : {}),
       }))
     : defaults.expenses.categories.map((category) => ({ ...category }));
+  // Older plans stored rent as an ordinary expense category
+  if (!housing.ownsHome) {
+    const rent = expenses.categories.filter((c) => c.name === 'Rent');
+    if (rent.length > 0) {
+      if (housing.annualRent === 0) housing.annualRent = rent.reduce((sum, c) => sum + c.annual, 0);
+      expenses.categories = expenses.categories.filter((c) => c.name !== 'Rent');
+    }
+  }
   expenses.totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
+  if (expenses.retirementHealthcareOverride !== null) {
+    expenses.retirementHealthcareOverride = Math.max(expenses.retirementHealthcareOverride, 0);
+  }
 
   const assumptions = mergeValidated(defaults.assumptions, parsed.assumptions);
   // Older plans could carry removed simulationMethod variants ('historical'/'both')
@@ -152,6 +166,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           const child = mergeValidated<Child>(
             {
               id: generateId(), name: 'Child', age: 0, collegeType: 'none', balance529: 0,
+              annual529Contribution: 0,
               gradSchoolHelp: 0, rentSubsidy: 0, carHelp: 0, weddingHelp: 0,
               downPaymentHelp: 0, supportStartAge: 22, supportEndAge: 30,
             },
@@ -182,6 +197,12 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
         income.estimatedSSBenefit === null ? null : Math.max(income.estimatedSSBenefit, 0);
       income.spouseSSBenefit =
         income.spouseSSBenefit === null ? null : Math.max(income.spouseSSBenefit, 0);
+      for (const key of ['yearsWorked', 'spouseYearsWorked'] as const) {
+        income[key] = income[key] === null ? null : clamp(Math.round(income[key]), 0, 60);
+      }
+      for (const key of ['averagePastEarnings', 'spouseAveragePastEarnings'] as const) {
+        income[key] = income[key] === null ? null : Math.max(income[key], 0);
+      }
       const parsedChanges =
         typeof parsed.income === 'object' && parsed.income !== null
           ? (parsed.income as Partial<IncomeInfo>).incomeChanges
@@ -575,10 +596,7 @@ export const usePlanStore = create<PlanStore>()(
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         try {
-          // Dynamic import keeps the projection engine out of the initial bundle.
-          const { runFullSimulation } = await import('../engine/projection');
-          const plan = get().plan;
-          const result = runFullSimulation(plan);
+          const result = await runSimulationAsync(get().plan);
 
           set({ result, isCalculating: false, showResults: true });
         } catch (error) {

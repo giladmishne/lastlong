@@ -12,7 +12,9 @@ export interface PersonalInfo {
   spouseAge: number | null;
   filingStatus: 'single' | 'married' | 'headOfHousehold';
   stateOfResidence: string;
-  stateEffectiveTaxRate: number; // decimal
+  stateEffectiveTaxRate: number; // decimal; applied to working-year income
+  /** State rate on retirement distributions and pensions (decimal); null = look up from stateOfResidence. */
+  stateRetirementTaxRate: number | null;
   lifeExpectancy: number; // default from actuarial table
   spouseLifeExpectancy: number | null;
 }
@@ -23,6 +25,8 @@ export interface Child {
   age: number;
   collegeType: 'inStatePublic' | 'outOfStatePublic' | 'private' | 'none';
   balance529: number;
+  /** Yearly 529 contribution in today's dollars, until college starts. */
+  annual529Contribution: number;
   gradSchoolHelp: number; // one-time
   rentSubsidy: number; // total over support period
   carHelp: number;
@@ -51,13 +55,20 @@ export interface IncomeInfo {
   spouseSocialSecurityAge: number | null;
   estimatedSSBenefit: number | null; // monthly at claiming age, null = auto-calculate
   spouseSSBenefit: number | null; // monthly at claiming age, null = auto-calculate
+  // Earnings history behind the auto-calculated Social Security benefit
+  /** Years with covered earnings so far; null = assume work since age 22. */
+  yearsWorked: number | null;
+  /** Average past covered earnings in today's dollars; null = current earned income. */
+  averagePastEarnings: number | null;
+  spouseYearsWorked: number | null;
+  spouseAveragePastEarnings: number | null;
   pension: number; // annual
   pensionStartAge: number;
 }
 
 export interface IncomeChange {
   age: number;
-  newIncome: number;
+  newIncome: number; // today's dollars
   description: string;
 }
 
@@ -88,11 +99,18 @@ export interface Expenses {
   categories: ExpenseCategory[];
   totalAnnual: number; // computed
   retirementSpendingPercent: number; // % of current, default 85
-  retirementSpendingOverride: number | null; // absolute override
+  retirementSpendingOverride: number | null; // absolute override; excludes housing and healthcare
+  /**
+   * Household healthcare per year once retired, in today's dollars; null = modeled
+   * (ACA before 65, Medicare after). While anyone still works, the 'Healthcare'
+   * expense category is used instead.
+   */
+  retirementHealthcareOverride: number | null;
 }
 
 export interface Housing {
   ownsHome: boolean;
+  annualRent: number; // today's dollars; used when ownsHome is false
   homeValue: number;
   mortgageBalance: number;
   mortgageRate: number;
@@ -105,7 +123,7 @@ export interface Housing {
   planToDownsize: boolean;
   downsizeAge: number;
   downsizeHomeValue: number;
-  downsizeProceedsNet: number; // after selling costs
+  downsizeProceedsNet: number; // after selling costs and mortgage payoff, today's dollars
 }
 
 // ---------------------------------------------------------------------------
@@ -135,7 +153,7 @@ export interface OneOffExpense {
 export interface Inheritance {
   id: string;
   description: string;
-  amount: number;
+  amount: number; // today's dollars
   expectedAge: number; // age when you expect to receive it
   probability: number; // 0-1, likelihood
   taxable: boolean; // whether a non-retirement inheritance is taxable on receipt
@@ -201,6 +219,8 @@ export interface Assumptions {
   glidePathYears: number;
   // Social Security reduction (e.g., 0.20 = expect 20% cut from projected benefits)
   socialSecurityReduction: number;
+  /** Whether income below the ACA subsidy floor means Medicaid (true) or full-price coverage (false). */
+  assumeMedicaid: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -340,7 +360,8 @@ export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategory[] = [
   { name: 'Groceries & Household', annual: 18000 },
   { name: 'Dining Out', annual: 7200 },
   { name: 'Transportation', annual: 12000 },
-  { name: 'Healthcare', annual: 12000, inflationRate: 0.055 },
+  // While working: your share of employer premiums plus out-of-pocket costs
+  { name: 'Healthcare', annual: 4000, inflationRate: 0.055 },
   { name: 'Utilities', annual: 4800 },
   { name: 'Internet & Phone', annual: 3600 },
   { name: 'Clothing', annual: 4000 },

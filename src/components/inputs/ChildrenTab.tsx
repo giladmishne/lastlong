@@ -257,6 +257,7 @@ export default function ChildrenTab() {
       age: 5,
       collegeType: 'inStatePublic',
       balance529: 0,
+      annual529Contribution: 0,
       gradSchoolHelp: 0,
       rentSubsidy: 0,
       carHelp: 0,

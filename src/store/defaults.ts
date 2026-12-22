@@ -2,6 +2,7 @@ import {
   FirePlan,
   DEFAULT_EXPENSE_CATEGORIES,
 } from '../engine/types';
+import { getStateTaxRate } from '../data/state-taxes';
 
 /**
  * Returns a sensible default FirePlan for a 40-year-old single filer
@@ -14,8 +15,9 @@ export function createDefaultPlan(): FirePlan {
       spouseAge: null,
       filingStatus: 'single',
       stateOfResidence: 'California',
-      stateEffectiveTaxRate: 0.093,
-      lifeExpectancy: 85,
+      stateEffectiveTaxRate: getStateTaxRate('California'),
+      stateRetirementTaxRate: null,
+      lifeExpectancy: 95,
       spouseLifeExpectancy: null,
     },
 
@@ -34,6 +36,10 @@ export function createDefaultPlan(): FirePlan {
       spouseSocialSecurityAge: null,
       estimatedSSBenefit: null,
       spouseSSBenefit: null,
+      yearsWorked: null,
+      averagePastEarnings: null,
+      spouseYearsWorked: null,
+      spouseAveragePastEarnings: null,
       pension: 0,
       pensionStartAge: 65,
     },
@@ -63,10 +69,12 @@ export function createDefaultPlan(): FirePlan {
       ),
       retirementSpendingPercent: 85,
       retirementSpendingOverride: null,
+      retirementHealthcareOverride: null,
     },
 
     housing: {
       ownsHome: true,
+      annualRent: 0,
       homeValue: 500_000,
       mortgageBalance: 0,
       mortgageRate: 0,
@@ -104,6 +112,7 @@ export function createDefaultPlan(): FirePlan {
       glidePathEndStocks: 0.5,
       glidePathYears: 20,
       socialSecurityReduction: 0,
+      assumeMedicaid: false,
     },
   };
 }
