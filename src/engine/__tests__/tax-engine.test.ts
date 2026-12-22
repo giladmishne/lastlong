@@ -109,7 +109,7 @@ describe('child tax credit', () => {
     expect(without - taxOn({ ...couple, wages, childrenUnder17: 2 }).federal).toBeCloseTo(4_050, 2);
   });
 
-  it('uses what ordinary tax leaves over against gains tax, and is never refunded', () => {
+  it('uses what ordinary tax leaves over against gains tax, with no refund without wages', () => {
     // 1,000 of ordinary tax plus 15% of 20,000 of gains
     const income = { otherOrdinaryIncome: 26_600, ltcg: 61_050 };
     const without = taxOn(income);
@@ -119,6 +119,15 @@ describe('child tax credit', () => {
     expect(one.federal).toBe(0);
     expect(one.capitalGains).toBe(1_700);
     expect(taxOn({ ...income, childrenUnder17: 3 }).total).toBe(0);
+  });
+
+  it('refunds unused credit up to 15% of earnings above $2,500 and $1,800 per child', () => {
+    const refund = (wages: number) => -taxOn({ ...couple, wages, childrenUnder17: 2 }).federal;
+    expect(refund(2_500)).toBeCloseTo(0, 2);
+    expect(refund(12_500)).toBe(1_500);
+    expect(refund(30_000)).toBe(3_600);
+    // 10% of 15,000 uses 1,500 of the 4,600, leaving 3,100 to refund
+    expect(refund(33_200 + 15_000)).toBe(3_100);
   });
 });
 
