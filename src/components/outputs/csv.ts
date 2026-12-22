@@ -45,6 +45,7 @@ const TAXES: AmountColumn[] = [
 const OTHER: AmountColumn[] = [
   ['Unfunded Expenses', (yr) => yr.unfundedExpenses],
   ['Education Paid from 529', (yr) => yr.childEducation - yr.educationFromPocket],
+  ['Paid into 529', (yr) => yr.contributions529],
 ];
 
 /** Changes between the opening and closing balance. */

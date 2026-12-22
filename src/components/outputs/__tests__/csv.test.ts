@@ -77,6 +77,11 @@ describe('buildProjectionCsv', () => {
       expect(Math.abs(value('Total Expenses') - toBasis(yr.totalExpenses))).toBeLessThan(8);
       expect(Math.abs(value('Total Tax') - toBasis(yr.totalTax))).toBeLessThan(8);
       expect(Math.abs(value('Portfolio at End') - toBasis(yr.portfolioEnd))).toBeLessThan(8);
+
+      // Money in (inheritances go straight to the portfolio) equals money out
+      const moneyIn = value('Total Income') - value('Inheritance') + value('Unfunded Expenses');
+      const moneyOut = sum('Total Expenses', 'Total Tax', 'Contributions', 'Paid into 529');
+      expect(Math.abs(moneyIn - moneyOut)).toBeLessThan(16);
     });
   });
 
