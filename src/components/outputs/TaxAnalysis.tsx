@@ -195,7 +195,7 @@ export default function TaxAnalysis() {
               <caption className="sr-only">Tax detail by year, in {BASIS_LABEL[basis]}</caption>
               <thead className="sticky top-0 bg-gray-100 print:static">
                 <tr>
-                  {['Year', 'Age', 'Ordinary Income', 'Long-Term Gains', 'Total Tax', 'Tax Rate'].map(
+                  {['Year', 'Age', 'Ordinary Income', 'Gains & Dividends', 'Total Tax', 'Tax Rate'].map(
                     (header, i) => (
                       <th
                         key={header}

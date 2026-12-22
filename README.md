@@ -64,7 +64,7 @@ Every calculation runs in your browser. There are no accounts, and your plan is 
 <!-- SCREENSHOT: Summary dashboard with success rate, FI age, key metrics -->
 ![Summary Dashboard](assets/output-summary.png)
 
-<!-- SCREENSHOT: Income vs Expenses stacked area chart -->
+<!-- SCREENSHOT: Income and Expenses charts -->
 ![Income vs Expenses](assets/output-income-expenses.png)
 
 <!-- SCREENSHOT: Portfolio projection chart (with Monte Carlo bands if enabled) -->
@@ -92,12 +92,14 @@ All amounts you enter are in **today's dollars**. The projection engine automati
 |-------|-------------|
 | Salary | Annual raise % you set |
 | Expenses | General inflation (or per-category override) |
-| Healthcare | Separate healthcare inflation rate (default 5.5%) |
+| Healthcare | While someone works, the amount you enter. In retirement, estimated from age and income (marketplace plans, then Medicare) or your own figure, growing at a separate healthcare inflation rate (default 5.5%) |
+| Yearly contributions | Stay the same each year |
+| Inheritances, planned income changes, downsizing proceeds | General inflation until they happen |
 | Child education | General inflation, applied to the year they start college |
 | Child launch costs | General inflation, each expense applied at its specific age |
 | One-off expenses | Inflation-adjusted if you check the box |
-| Housing costs | Property tax, insurance, and maintenance all inflation-adjusted |
-| Social Security | Estimated from your earnings, or the benefit you enter, with an optional reduction |
+| Housing costs | Rent, property tax, insurance, and maintenance are inflation-adjusted; the mortgage payment is fixed |
+| Social Security | Estimated from your years of work and earnings, or the benefit you enter, with an optional reduction |
 
 ### Taxes and Withdrawals
 
