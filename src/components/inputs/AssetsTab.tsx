@@ -139,7 +139,7 @@ export default function AssetsTab() {
           <h3 className="text-lg font-semibold text-gray-900">Annual Contributions</h3>
         </div>
         <p className="text-sm text-gray-500 mb-4">
-          How much you contribute each year while working. These amounts stay the same each year (they do not grow with inflation) and stop at retirement.
+          How much your household contributes each year. These amounts stay the same each year (they do not grow with inflation) and stop once nobody in the household is working.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">

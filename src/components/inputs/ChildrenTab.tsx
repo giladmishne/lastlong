@@ -123,7 +123,7 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
           onChange={(v) => updateChild(index, { annual529Contribution: v })}
           helpText={
             collegeCost > 0
-              ? `Today's dollars, each year until college starts at ${COLLEGE_START_AGE}. With the balance, covers about ${Math.min(100, Math.round((estimate529Savings(child) / collegeCost) * 100))}% of the estimate before growth.`
+              ? `Today's dollars, each year until college starts at ${COLLEGE_START_AGE}, paid from income left after expenses. With the balance, covers about ${Math.min(100, Math.round((estimate529Savings(child) / collegeCost) * 100))}% of the estimate before growth.`
               : 'Not used while no college is planned.'
           }
         />
