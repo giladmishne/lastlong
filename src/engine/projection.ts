@@ -1313,8 +1313,16 @@ export function simulatePlan(
 
     // The withdrawals that meet a need, and the tax they cause. Balances stay
     // unchanged until the withdrawal is final.
+    let includeRequired = true;
     const tryNeed = (need: number) => {
-      const w = calculateWithdrawals(need, accounts, y, rmd, inheritedPayout, hsaQualified);
+      const w = calculateWithdrawals(
+        need,
+        accounts,
+        y,
+        includeRequired ? rmd : 0,
+        includeRequired ? inheritedPayout : 0,
+        hsaQualified,
+      );
       taxInput.traditionalWithdrawal = w.traditional;
       taxInput.otherOrdinaryIncome = y.taxInput.otherOrdinaryIncome + w.inherited;
       taxInput.nonRetirementOrdinaryIncome = oneTimeIncome + w.nonRetirementIncome;
@@ -1408,12 +1416,17 @@ export function simulatePlan(
           // year's discretionary, cutting 10% when the would-be withdrawal rate
           // exceeds 1.2x the initial rate and raising 10% below 0.8x. Rates
           // cover recurring needs only, so lump sums and one-off costs neither
-          // distort the initial rate nor trigger a change.
+          // distort the initial rate nor trigger a change. The same goes for
+          // required distributions: the rate is what spending would need without
+          // them, so neither their tax nor the Medicare surcharge counts.
           if (guardrailsDiscretionaryReal !== null) {
             livingExpenses = guardrailsDiscretionaryReal * priceIndex;
           }
-          withdrawFor(livingExpenses + recurringNeeds);
+          includeRequired = false;
+          current = tryNeed(0);
+          withdrawFor(livingExpenses + recurringNeeds - irmaaSurcharge);
           const { need } = current;
+          includeRequired = true;
           if (guardrailsInitialRate === 0) {
             guardrailsInitialRate = portfolioStart > 0 ? need / portfolioStart : 0;
           } else if (need > portfolioStart * guardrailsInitialRate * 1.2) {

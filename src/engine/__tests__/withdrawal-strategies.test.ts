@@ -138,6 +138,44 @@ describe('deterministic withdrawal strategies', () => {
     );
   });
 
+  it('guardrails: required distributions do not cut spending', () => {
+    // A pension covers nearly everything, so RMDs from a large IRA are far more
+    // than is needed, and their tax and Medicare surcharges exceed the spending
+    // the portfolio has to cover
+    const spending = (change: (plan: FirePlan) => void) => {
+      const plan = retiredPlan();
+      plan.personal.age = 65;
+      plan.personal.lifeExpectancy = 95;
+      plan.income.pension = 50_000;
+      plan.income.pensionStartAge = 65;
+      plan.assets.taxableBrokerage = 0;
+      plan.expenses.retirementSpendingOverride = 50_000;
+      plan.assumptions.withdrawalStrategy = 'guardrails';
+      plan.assumptions.stockAllocation = 1;
+      change(plan);
+      const { projections } = runFullSimulation(plan);
+      expect(projections.at(-1)!.portfolioEnd).toBeGreaterThan(5_000_000);
+      return projections.map(realDiscretionary);
+    };
+    for (const healthcare of [6_000, null]) {
+      const lowest = Math.min(...spending((plan) => {
+        plan.assets.traditionalIRA = 2_000_000;
+        plan.expenses.retirementHealthcareOverride = healthcare;
+      }));
+      expect(lowest).toBeGreaterThan(49_999);
+    }
+    // The same for ten-year payouts from an inherited account
+    const inherited = spending((plan) => {
+      plan.assets.rothIRA = plan.assets.rothContributions = 2_000_000;
+      plan.expenses.retirementHealthcareOverride = 6_000;
+      plan.inheritances = [{
+        id: 'i', description: 'IRA', amount: 2_000_000, expectedAge: 66,
+        probability: 1, taxable: false, isRetirementAccount: true,
+      }];
+    });
+    expect(Math.min(...inherited)).toBeGreaterThan(49_999);
+  });
+
   it('vpw: draws a rising share of the portfolio and empties it by endAge', () => {
     const plan = retiredPlan();
     plan.assumptions.withdrawalStrategy = 'vpw';
