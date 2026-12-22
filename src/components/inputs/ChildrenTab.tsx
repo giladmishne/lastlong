@@ -3,23 +3,47 @@
 import { useState } from 'react';
 import { usePlanStore } from '../../store/plan-store';
 import type { Child } from '../../engine/types';
-import { Baby, Plus, Trash2, ChevronDown, ChevronUp, GraduationCap } from 'lucide-react';
-import { formatCurrency, CurrencyInput } from './fields';
+import { COLLEGE_COSTS } from '../../data/college-costs';
+import { Baby, Plus, ChevronDown, ChevronUp, GraduationCap } from 'lucide-react';
+import {
+  CurrencyInput,
+  DeleteButton,
+  formatCurrency,
+  IntegerInput,
+  SelectInput,
+  TextInput,
+} from './fields';
 
-const COLLEGE_TYPES: { value: Child['collegeType']; label: string; annualCost: number }[] = [
-  { value: 'inStatePublic', label: 'In-State Public', annualCost: 28000 },
-  { value: 'outOfStatePublic', label: 'Out-of-State Public', annualCost: 46000 },
-  { value: 'private', label: 'Private University', annualCost: 62000 },
-  { value: 'none', label: 'No College', annualCost: 0 },
-];
+const COLLEGE_START_AGE = 18;
+const WEDDING_AGE = 28; // when the engine pays wedding help
+
+const COLLEGE_LABELS: Record<Child['collegeType'], string> = {
+  inStatePublic: 'In-State Public',
+  outOfStatePublic: 'Out-of-State Public',
+  private: 'Private University',
+  none: 'No College',
+};
+
+const COLLEGE_OPTIONS = (Object.keys(COLLEGE_LABELS) as Child['collegeType'][]).map((value) => {
+  const { total } = COLLEGE_COSTS[value];
+  return {
+    value,
+    label: COLLEGE_LABELS[value] + (total > 0 ? ` (~$${formatCurrency(total)}/yr)` : ''),
+  };
+});
 
 function estimateCollegeCost(type: Child['collegeType']): number {
-  const entry = COLLEGE_TYPES.find((c) => c.value === type);
-  return (entry?.annualCost ?? 0) * 4;
+  return COLLEGE_COSTS[type].total * 4;
+}
+
+/** 529 money available at college start in today's dollars, before any growth. */
+function estimate529Savings(child: Child): number {
+  const yearsToSave = Math.max(0, COLLEGE_START_AGE - child.age);
+  return child.balance529 + child.annual529Contribution * yearsToSave;
 }
 
 function estimateLaunchCost(child: Child): number {
-  const college = Math.max(0, estimateCollegeCost(child.collegeType) - child.balance529);
+  const college = Math.max(0, estimateCollegeCost(child.collegeType) - estimate529Savings(child));
   const support =
     child.gradSchoolHelp +
     child.rentSubsidy +
@@ -36,9 +60,10 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
 
   const launchCost = estimateLaunchCost(child);
   const collegeCost = estimateCollegeCost(child.collegeType);
+  const yearsToCollege = Math.max(0, COLLEGE_START_AGE - child.age);
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-6">
+    <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
@@ -48,80 +73,59 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
             {child.name || `Child ${index + 1}`}
           </h3>
         </div>
-        <button
-          type="button"
+        <DeleteButton
+          label={`Delete ${child.name || `Child ${index + 1}`}`}
           onClick={() => removeChild(index)}
-          className="p-2 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+        />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Name */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
-          <input
-            type="text"
-            value={child.name}
-            onChange={(e) => updateChild(index, { name: e.target.value })}
-            placeholder="e.g., Emma"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-          />
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <TextInput
+          label="Name"
+          value={child.name}
+          onChange={(name) => updateChild(index, { name })}
+          placeholder="e.g., Emma"
+        />
 
-        {/* Age */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Current Age</label>
-          <input
-            type="number"
-            min={0}
-            max={30}
-            value={child.age}
-            onChange={(e) => updateChild(index, { age: Number(e.target.value) })}
-            onBlur={(e) => {
-              const v = Math.max(0, Math.min(30, Number(e.target.value)));
-              updateChild(index, { age: v });
-            }}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-          />
-        </div>
+        <IntegerInput
+          label="Current Age"
+          value={child.age}
+          onChange={(age) => updateChild(index, { age })}
+          min={0}
+          max={30}
+        />
 
-        {/* College Type */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            <GraduationCap className="inline w-3.5 h-3.5 mr-1" />
-            College Plan
-          </label>
-          <select
-            value={child.collegeType}
-            onChange={(e) =>
-              updateChild(index, { collegeType: e.target.value as Child['collegeType'] })
-            }
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white"
-          >
-            {COLLEGE_TYPES.map((ct) => (
-              <option key={ct.value} value={ct.value}>
-                {ct.label} {ct.annualCost > 0 ? `(~$${formatCurrency(ct.annualCost)}/yr)` : ''}
-              </option>
-            ))}
-          </select>
-          {child.collegeType !== 'none' && (
-            <p className="text-xs text-gray-500 mt-1">
-              4-year estimate: ${formatCurrency(collegeCost)} (today&apos;s dollars, inflation-adjusted at college age {18 - child.age > 0 ? `in ${18 - child.age} yrs` : 'now'})
-            </p>
-          )}
-        </div>
+        <SelectInput
+          label={
+            <>
+              <GraduationCap className="inline w-3.5 h-3.5 mr-1" />
+              College Plan
+            </>
+          }
+          value={child.collegeType}
+          options={COLLEGE_OPTIONS}
+          onChange={(collegeType) => updateChild(index, { collegeType })}
+          helpText={
+            child.collegeType !== 'none' &&
+            `4-year estimate: $${formatCurrency(collegeCost)} in today's dollars, starting ${yearsToCollege > 0 ? `in ${yearsToCollege} years` : 'now'}`
+          }
+        />
 
-        {/* 529 Balance */}
         <CurrencyInput
           label="529 Plan Balance"
           value={child.balance529}
           onChange={(v) => updateChild(index, { balance529: v })}
+        />
+
+        <CurrencyInput
+          label="Yearly 529 Contribution"
+          value={child.annual529Contribution}
+          onChange={(v) => updateChild(index, { annual529Contribution: v })}
           helpText={
-            collegeCost > 0
-              ? `Covers ${Math.min(100, Math.round((child.balance529 / collegeCost) * 100))}% of estimated cost`
-              : undefined
+            `Today's dollars, each year until college starts at ${COLLEGE_START_AGE}.` +
+            (collegeCost > 0
+              ? ` With the balance, covers about ${Math.min(100, Math.round((estimate529Savings(child) / collegeCost) * 100))}% of the estimate before growth.`
+              : '')
           }
         />
       </div>
@@ -130,6 +134,7 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
       <div className="mt-4 border border-gray-200 rounded-lg">
         <button
           type="button"
+          aria-expanded={supportOpen}
           onClick={() => setSupportOpen(!supportOpen)}
           className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors rounded-lg"
         >
@@ -180,7 +185,12 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
                 label="Wedding Help"
                 value={child.weddingHelp}
                 onChange={(v) => updateChild(index, { weddingHelp: v })}
-                helpText="One-time at child age 28"
+                helpText={`One-time at child age ${WEDDING_AGE}, whatever the support ages below`}
+                warning={
+                  child.weddingHelp > 0 && child.age > WEDDING_AGE
+                    ? 'In the past, ignored'
+                    : undefined
+                }
               />
               <CurrencyInput
                 label="Down Payment Help"
@@ -191,42 +201,27 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Support Start Age
-                </label>
-                <input
-                  type="number"
-                  min={18}
-                  max={30}
-                  value={child.supportStartAge}
-                  onChange={(e) => updateChild(index, { supportStartAge: Number(e.target.value) })}
-                  onBlur={(e) => {
-                    const v = Math.max(18, Math.min(30, Number(e.target.value)));
-                    updateChild(index, { supportStartAge: v });
-                  }}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-                <p className="text-xs text-gray-500 mt-1">When post-college support begins</p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Support End Age
-                </label>
-                <input
-                  type="number"
-                  min={child.supportStartAge + 1}
-                  max={40}
-                  value={child.supportEndAge}
-                  onChange={(e) => updateChild(index, { supportEndAge: Number(e.target.value) })}
-                  onBlur={(e) => {
-                    const v = Math.max(child.supportStartAge + 1, Math.min(40, Number(e.target.value)));
-                    updateChild(index, { supportEndAge: v });
-                  }}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-                <p className="text-xs text-gray-500 mt-1">When support stops (child is fully launched)</p>
-              </div>
+              <IntegerInput
+                label="Support Start Age"
+                value={child.supportStartAge}
+                onChange={(v) =>
+                  updateChild(index, {
+                    supportStartAge: v,
+                    supportEndAge: Math.max(child.supportEndAge, v + 1),
+                  })
+                }
+                min={18}
+                max={30}
+                helpText="When post-college support begins"
+              />
+              <IntegerInput
+                label="Support End Age"
+                value={child.supportEndAge}
+                onChange={(v) => updateChild(index, { supportEndAge: v })}
+                min={child.supportStartAge + 1}
+                max={40}
+                helpText="Last year of support"
+              />
             </div>
           </div>
         )}
@@ -239,7 +234,7 @@ function ChildCard({ child, index }: { child: Child; index: number }) {
           <span className="text-lg font-bold text-amber-900">${formatCurrency(launchCost)}</span>
         </div>
         <p className="text-xs text-amber-600 mt-1">
-          College (net of 529) + all post-college support
+          College (net of 529 savings) + all post-college support, in today&apos;s dollars
         </p>
       </div>
     </div>
@@ -274,7 +269,7 @@ export default function ChildrenTab() {
   return (
     <div className="space-y-6">
       {/* Header & Add Button */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-gray-900">Children</h3>
           <p className="text-sm text-gray-500">
@@ -284,7 +279,7 @@ export default function ChildrenTab() {
         <button
           type="button"
           onClick={handleAddChild}
-          className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
+          className="shrink-0 flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
         >
           <Plus className="w-4 h-4" />
           Add Child

@@ -2,7 +2,7 @@
 
 import { usePlanStore } from '../../store/plan-store';
 import { Wallet, PiggyBank, TrendingUp } from 'lucide-react';
-import { formatCurrency, CurrencyInput } from './fields';
+import { formatCurrency, CurrencyInput, SliderInput, TextInput } from './fields';
 
 export default function AssetsTab() {
   const assets = usePlanStore((s) => s.plan.assets);
@@ -36,7 +36,7 @@ export default function AssetsTab() {
       </div>
 
       {/* Current Balances */}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
+      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
           <PiggyBank className="w-5 h-5 text-blue-600" />
           <h3 className="text-lg font-semibold text-gray-900">Account Balances</h3>
@@ -52,28 +52,15 @@ export default function AssetsTab() {
           />
 
           {/* Cost Basis */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Cost Basis: {Math.round(assets.taxableCostBasisPercent * 100)}%
-            </label>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(assets.taxableCostBasisPercent * 100)}
-              onChange={(e) =>
-                updateAssets({ taxableCostBasisPercent: Number(e.target.value) / 100 })
-              }
-              className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-            />
-            <div className="flex justify-between text-xs text-gray-400 mt-1">
-              <span>0% (all gains)</span>
-              <span>100% (no gains)</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              ~${formatCurrency(Math.round(assets.taxableBrokerage * (1 - assets.taxableCostBasisPercent)))} in unrealized gains
-            </p>
-          </div>
+          <SliderInput
+            label={`Cost Basis: ${Math.round(assets.taxableCostBasisPercent * 100)}%`}
+            min={0}
+            max={100}
+            value={Math.round(assets.taxableCostBasisPercent * 100)}
+            onChange={(v) => updateAssets({ taxableCostBasisPercent: v / 100 })}
+            marks={['0% (all gains)', '100% (no gains)']}
+            helpText={`~$${formatCurrency(Math.round(assets.taxableBrokerage * (1 - assets.taxableCostBasisPercent)))} in unrealized gains`}
+          />
 
           {/* Traditional 401k */}
           <CurrencyInput
@@ -135,22 +122,18 @@ export default function AssetsTab() {
         {/* Other Assets Description */}
         {assets.otherAssets > 0 && (
           <div className="mt-4">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Other Assets Description
-            </label>
-            <input
-              type="text"
+            <TextInput
+              label="Other Assets Description"
               value={assets.otherAssetsDescription}
-              onChange={(e) => updateAssets({ otherAssetsDescription: e.target.value })}
+              onChange={(v) => updateAssets({ otherAssetsDescription: v })}
               placeholder="e.g., Rental property equity, cryptocurrency"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
             />
           </div>
         )}
       </div>
 
       {/* Annual Contributions */}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
+      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
           <TrendingUp className="w-5 h-5 text-blue-600" />
           <h3 className="text-lg font-semibold text-gray-900">Annual Contributions</h3>
