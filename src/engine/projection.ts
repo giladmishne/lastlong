@@ -870,6 +870,8 @@ interface PlanYear {
   // Expenses
   /** Living expenses before any withdrawal strategy adjusts them. */
   baselineLiving: number;
+  /** The same if the household were retired this year. */
+  retiredLiving: number;
   housing: number;
   /** Healthcare to pay this year, before the parts that depend on income. */
   healthcare: HealthcareCosts;
@@ -1127,6 +1129,7 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
       nonPortfolioIncome:
         income.primary + income.spouse + ss.primary + ss.spouse + pensionIncome,
       baselineLiving: calculateLivingExpenses(plan, yearIdx, isRetired, priceIndex),
+      retiredLiving: calculateLivingExpenses(plan, yearIdx, true, priceIndex),
       housing: housing.total,
       healthcare,
       retiredHealthcare,
@@ -1623,9 +1626,10 @@ export function simulatePlan(
       // college, and child-support spikes are excluded from the FI number.
       // Living expenses are the baseline, because a strategy that spends a
       // share of the portfolio would move the target along with it. While
-      // working, healthcare is what it would cost without the job, for a
-      // household whose income just covers its living and housing costs.
-      const livingAndHousing = y.baselineLiving + y.housing;
+      // working, both living and healthcare are what they would cost in
+      // retirement, for a household whose income just covers its living and
+      // housing costs.
+      const livingAndHousing = y.retiredLiving + y.housing;
       const healthcareNeed = isRetired
         ? healthcare
         : y.retiredHealthcare.baseCost + getAcaPremium(y.retiredHealthcare, livingAndHousing);

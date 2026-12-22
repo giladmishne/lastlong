@@ -600,6 +600,23 @@ describe('household retirement', () => {
   });
 });
 
+describe('financial independence', () => {
+  it('counts retirement spending, not working-years spending, from the start', () => {
+    const fireAge = (change: (plan: FirePlan) => void) => runFullSimulation(worker(40, (p) => {
+      p.income.earnedIncome = 200_000;
+      p.assumptions.targetRetirementAge = 55;
+      p.assets.taxableBrokerage = 1_100_000;
+      p.expenses.categories = [{ name: 'Living', annual: 100_000 }];
+      p.expenses.retirementHealthcareOverride = 0;
+      change(p);
+    })).fireAge;
+    // At 4%: $40,000 needs $1.0M, $100,000 needs $2.5M
+    expect(fireAge((p) => { p.expenses.retirementSpendingOverride = 40_000; })).toBe(40);
+    expect(fireAge((p) => { p.expenses.retirementSpendingPercent = 40; })).toBe(40);
+    expect(fireAge(() => {})).not.toBe(40);
+  });
+});
+
 describe('children', () => {
   it('saves the entered 529 amount until college, from available cash only', () => {
     const plan = worker(40, (p) => {
