@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runProjection } from '../../../engine/projection';
+import { runFullSimulation } from '../../../engine/projection';
 import { STRESS_EVENT_PRESETS } from '../../../engine/types';
 import { createDefaultPlan } from '../../../store/defaults';
 import { buildProjectionCsv, csvField } from '../csv';
@@ -44,7 +44,7 @@ function parse(csv: string) {
 }
 
 describe('buildProjectionCsv', () => {
-  const projections = runProjection(busyPlan());
+  const projections = runFullSimulation(busyPlan()).projections;
 
   it.each(['today', 'future'] as const)('columns add up to the totals in %s dollars', (basis) => {
     const rows = parse(buildProjectionCsv(projections, basis));

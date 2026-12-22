@@ -31,8 +31,9 @@ export function describeLivingSpending(
   const years = projections.filter((yr) => yr.isRetired).sort((a, b) => real(a) - real(b));
   if (years.length === 0 || planned <= 0) return null;
 
-  const describe = (yr: YearProjection) =>
-    `${fmtFull(toBasis(yr.livingExpenses, yr.priceIndex, basis))} at ${ageLabel(yr, plan.personal.lifeExpectancy)} (${fmtPct(real(yr) / planned, 0)} of planned)`;
+  const share = (yr: YearProjection) => fmtPct(real(yr) / planned, 0);
+  const example = (yr: YearProjection) =>
+    `${fmtFull(toBasis(yr.livingExpenses, yr.priceIndex, basis))} at ${ageLabel(yr, plan.personal.lifeExpectancy)}`;
   const typical = years[Math.floor(years.length / 2)];
-  return `With average returns, yearly living spending in retirement is typically around ${describe(typical)}, and lowest at ${describe(years[0])}.`;
+  return `With average returns, yearly living spending in retirement is typically ${share(typical)} of what you planned (for example ${example(typical)}). The lowest is ${share(years[0])} (${example(years[0])}).`;
 }
