@@ -169,9 +169,33 @@ describe('taxes', () => {
     expect(overspent.ordinaryIncome).toBe(62_000); // wages and $2,000 of interest
   });
 
-  it('counts a taxable inheritance as income taxed at the regular state rate', () => {
-    const row = firstRow(retiree(50, 0, (p) => {
+  it('taxes a retiree\'s investment income at a moderate-income state rate', () => {
+    // $4,000 of interest on cash and 1.5% dividends on $1M
+    const stateTax = (retirementRate: number | null, state = 'California') =>
+      firstRow(retiree(60, 0, (p) => {
+        p.personal.stateOfResidence = state;
+        p.personal.stateEffectiveTaxRate = 0.065;
+        p.personal.stateRetirementTaxRate = retirementRate;
+        p.assets.cashSavings = 100_000;
+        p.assets.taxableBrokerage = 1_000_000;
+      })).stateTax;
+    expect(stateTax(null)).toBe(437); // 2.3% of 19,000
+    expect(stateTax(null, 'Illinois')).toBe(931); // 4.9%: only retirement income is exempt
+    expect(stateTax(0.01)).toBe(190); // an entered rate covers all income
+  });
+
+  it('keeps the working-years state rate while anyone works', () => {
+    const plan = worker(64, (p) => {
       p.personal.stateEffectiveTaxRate = 0.05;
+      p.personal.stateRetirementTaxRate = 0.02;
+      p.assets.cashSavings = 100_000;
+    });
+    expect(firstRow(plan).stateTax).toBe(64_000 * 0.05);
+  });
+
+  it('counts a taxable inheritance as ordinary income', () => {
+    const row = firstRow(retiree(50, 0, (p) => {
+      p.personal.stateRetirementTaxRate = 0.05;
       p.inheritances = [inheritance({ taxable: true })];
     }));
     expect(row.ordinaryIncome).toBe(100_000);

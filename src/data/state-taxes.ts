@@ -165,6 +165,20 @@ const STATE_RETIREMENT_AGE_RULES: Record<string, { fromAge: number; rateBefore: 
   WI: { fromAge: 67, rateBefore: 0.034 },
 };
 
+/**
+ * States that exclude retirement income at any age, with the rate on investment
+ * income, which they do tax. IL, KY and PA have flat rates; CT and OK are for
+ * $70,000 a year, like the rates above. PA's rate before 60 is reduced for
+ * retirement contributions, so it does not apply to investments either.
+ */
+const STATE_INVESTMENT_TAX_RATES: Record<string, number> = {
+  CT: 0.039,
+  IL: 0.049,
+  KY: 0.034,
+  OK: 0.033,
+  PA: 0.031,
+};
+
 // Full state name → two-letter code, for UIs whose state dropdown stores full
 // names (e.g. PersonalTab's US_STATES list).
 const STATE_NAME_TO_CODE: Record<string, string> = {
@@ -243,4 +257,19 @@ export function getStateRetirementTaxRate(state: string, age = 67): number {
   const ageRule = STATE_RETIREMENT_AGE_RULES[code];
   if (ageRule && age < ageRule.fromAge) return ageRule.rateBefore;
   return STATE_RETIREMENT_TAX_RATES[code] ?? 0;
+}
+
+/**
+ * Approximate effective state income tax rate on a retiree's interest, dividends
+ * and gains: the rate at a moderate income, without the exclusions that apply
+ * only to retirement income. Returns 0 for unknown states.
+ */
+export function getStateInvestmentTaxRate(state: string): number {
+  const code = getStateCode(state) ?? '';
+  return (
+    STATE_INVESTMENT_TAX_RATES[code] ??
+    STATE_RETIREMENT_AGE_RULES[code]?.rateBefore ??
+    STATE_RETIREMENT_TAX_RATES[code] ??
+    0
+  );
 }

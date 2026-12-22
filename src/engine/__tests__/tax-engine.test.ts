@@ -4,7 +4,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { TABLE_YEAR, calculateTaxableSSBenefits } from '@/data/tax-brackets';
-import { getStateRetirementTaxRate, getStateTaxRate } from '@/data/state-taxes';
+import {
+  getStateInvestmentTaxRate,
+  getStateRetirementTaxRate,
+  getStateTaxRate,
+} from '@/data/state-taxes';
 import { calculateFICA, estimateYearlyTax } from '@/engine/tax-engine';
 import type { YearlyTaxInput } from '@/engine/tax-engine';
 
@@ -190,8 +194,21 @@ describe('state tax', () => {
     expect(getStateRetirementTaxRate('NC', 45)).toBe(getStateRetirementTaxRate('NC'));
   });
 
+  it('taxes investment income without the exclusions for retirement income', () => {
+    expect(getStateInvestmentTaxRate('California')).toBe(0.023); // the rate before 65
+    expect(getStateInvestmentTaxRate('NC')).toBe(getStateRetirementTaxRate('NC'));
+    expect(getStateInvestmentTaxRate('IL')).toBe(0.049); // flat 4.95%, less an exemption
+    expect(getStateInvestmentTaxRate('Pennsylvania')).toBe(0.031);
+    expect(getStateInvestmentTaxRate('TX')).toBe(0);
+    for (const state of ['MS', 'IA', 'CT', 'KY', 'OK', 'GA', 'MI']) {
+      expect(getStateInvestmentTaxRate(state)).toBeGreaterThan(getStateRetirementTaxRate(state));
+      expect(getStateInvestmentTaxRate(state)).toBeLessThanOrEqual(getStateTaxRate(state));
+    }
+  });
+
   it('returns 0 for unknown states', () => {
     expect(getStateTaxRate('Elsewhere')).toBe(0);
+    expect(getStateInvestmentTaxRate('Elsewhere')).toBe(0);
     expect(getStateRetirementTaxRate('')).toBe(0);
   });
 });

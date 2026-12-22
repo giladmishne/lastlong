@@ -13,7 +13,10 @@ export interface PersonalInfo {
   filingStatus: 'single' | 'married' | 'headOfHousehold';
   stateOfResidence: string;
   stateEffectiveTaxRate: number; // decimal; applied to working-year income
-  /** State rate on retirement distributions and pensions (decimal); null = look up from stateOfResidence. */
+  /**
+   * State rate on all income once retired, and on retirement distributions and pensions
+   * before then (decimal); null = look up from stateOfResidence.
+   */
   stateRetirementTaxRate: number | null;
   lifeExpectancy: number; // default from actuarial table
   spouseLifeExpectancy: number | null;

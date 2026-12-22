@@ -268,7 +268,7 @@ export default function PersonalTab() {
             min={0}
             max={15}
             placeholder="Automatic"
-            helpText={`Applies to retirement withdrawals and pensions. Leave empty to use the rate for ${personal.stateOfResidence}, or enter one if you plan to move.`}
+            helpText={`Applies to all taxable income once you retire, including investment income, and to pensions and retirement withdrawals before then. Social Security is not taxed. Leave empty to use typical rates for ${personal.stateOfResidence}, or enter one if you plan to move.`}
           />
 
           <LifeExpectancyInput

@@ -42,7 +42,7 @@ import { calculateRMD, getInheritedAccountPayout, getRMDStartAge } from './rmd';
 import type { MarketPath } from './monte-carlo';
 import { XorShift128, runMonteCarloSimulation } from './monte-carlo';
 import { COLLEGE_COSTS } from '@/data/college-costs';
-import { getStateRetirementTaxRate } from '@/data/state-taxes';
+import { getStateInvestmentTaxRate, getStateRetirementTaxRate } from '@/data/state-taxes';
 
 // ---------------------------------------------------------------------------
 // Market and simulation constants
@@ -1148,7 +1148,11 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
         childrenUnder17: childAges.filter((a) => a < 17).length,
         preTaxContributions: 0,
         filingStatus,
-        stateEffectiveRate: personal.stateEffectiveTaxRate,
+        // Working-years rates are for higher incomes than most retirees have
+        stateEffectiveRate: isRetired
+          ? (personal.stateRetirementTaxRate ??
+            getStateInvestmentTaxRate(personal.stateOfResidence))
+          : personal.stateEffectiveTaxRate,
         stateRetirementRate:
           personal.stateRetirementTaxRate ??
           getStateRetirementTaxRate(personal.stateOfResidence, headAge),
