@@ -4,7 +4,7 @@ import type { FirePlan } from '../../../engine/types';
 import { createDefaultPlan } from '../../../store/defaults';
 import { extractEventMarkers } from '../event-markers';
 import { ageLabel, medianShortfallYear } from '../outcome';
-import { describePlan } from '../plan-facts';
+import { BOND_RETURN, CONSERVATIVE_BOND_RETURN, describePlan } from '../plan-facts';
 import { buildSummaryText } from '../summary-text';
 
 const fact = (plan: FirePlan, label: string) =>
@@ -25,6 +25,21 @@ describe('describePlan', () => {
 
     plan.assumptions.withdrawalStrategy = 'vpw';
     expect(fact(plan, 'Living Costs in Retirement')).toBe('Set by the withdrawal strategy');
+  });
+
+  it("states the engine's own bond returns", () => {
+    const plan = createDefaultPlan();
+    plan.assumptions.simulationMethod = 'fixed';
+    plan.assumptions.stockAllocation = 0;
+    plan.assets.cashSavings = 0;
+    const growthRate = () => {
+      const [yr] = runFullSimulation(plan).projections;
+      return yr.portfolioGrowth / (yr.portfolioEnd - yr.portfolioGrowth);
+    };
+    expect(growthRate()).toBeCloseTo(BOND_RETURN, 4);
+    plan.assumptions.useConservativeReturns = true;
+    expect(growthRate()).toBeCloseTo(CONSERVATIVE_BOND_RETURN, 4);
+    expect(fact(plan, 'Bond Return')).toBe('3% (conservative setting)');
   });
 
   it('shows rent for renters and leaves the home out', () => {

@@ -21,26 +21,37 @@ export function endingToBasis(
   return toBasis(amount, result.projections.at(-1)?.priceIndex ?? 1, basis);
 }
 
-/** Change in the portfolio since the previous year-end, with both ends in the chosen basis. */
+/**
+ * A year's opening balance. It is the previous year-end balance, so it is
+ * converted at that year's prices and the two show the same amount.
+ */
+export function startBalance(
+  projections: YearProjection[],
+  index: number,
+  basis: DollarBasis,
+): number {
+  return toBasis(projections[index].portfolioStart, projections[index - 1]?.priceIndex ?? 1, basis);
+}
+
+/** Change in the portfolio over a year, with both ends in the chosen basis. */
 export function portfolioChange(
   projections: YearProjection[],
   index: number,
   basis: DollarBasis,
 ): number {
   const yr = projections[index];
-  const prev = projections[index - 1];
-  const before = prev ? toBasis(prev.portfolioEnd, prev.priceIndex, basis) : yr.portfolioStart;
-  return toBasis(yr.portfolioEnd, yr.priceIndex, basis) - before;
+  return toBasis(yr.portfolioEnd, yr.priceIndex, basis) - startBalance(projections, index, basis);
 }
 
 /**
- * Event text with its dollar amounts in the chosen basis. The engine writes
- * them in future dollars. Shorthand such as "$20k" only comes from names the
- * user typed, so it is left alone.
+ * Event text with its dollar amount in the chosen basis. The engine writes its
+ * own amount last, in future dollars, optionally followed by "/yr)", ")" or a
+ * probability. Any other amount is part of a name the user typed.
  */
 export function eventText(event: string, priceIndex: number, basis: DollarBasis): string {
   if (basis === 'future') return event;
-  return event.replace(/\$\d{1,3}(?:,\d{3})*(?![\dkKmM]|[.,]\d)/g, (amount) =>
-    fmtFull(Number(amount.replace(/[$,]/g, '')) / priceIndex),
+  return event.replace(
+    /\$(\d{1,3}(?:,\d{3})*)(?=(?:\/yr)?\)?$|, \d+% probability\)$)/,
+    (_, digits: string) => fmtFull(Number(digits.replace(/,/g, '')) / priceIndex),
   );
 }

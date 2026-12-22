@@ -21,9 +21,6 @@ function useScenarioRun(plan: FirePlan) {
       let outcomes: ScenarioOutcome[] = [];
       try {
         for (const scenario of scenarios) {
-          // Let the page paint and respond between runs
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          if (cancelled) return;
           const result = await runSimulationAsync(scenario.plan);
           if (cancelled) return;
           outcomes = [...outcomes, summarizeOutcome(result)];
