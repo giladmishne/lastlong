@@ -168,7 +168,7 @@ export function estimateSSBenefitFromRecord(
 // Spousal Benefit
 //
 // Tops up the spouse's own benefit toward half of the worker's PIA. It cannot
-// start before the worker has claimed. Starting before the spouse's full
+// start before the worker has claimed or before age 62. Starting before the spouse's full
 // retirement age reduces it by 25/36 of 1% per month for the first 36 months
 // and 5/12 of 1% beyond; waiting past that age does not increase it.
 // ---------------------------------------------------------------------------
@@ -187,9 +187,10 @@ export function getSpousalTopUp(
   spouseStartAge: number,
   spouseBirthYear: number,
 ): number {
+  if (spouseStartAge < 62) return 0;
   const fullTopUp = Math.max(workerAnnualPIA / 2 - spouseAnnualPIA, 0);
   const monthsEarly = Math.max(
-    Math.round((getFullRetirementAge(spouseBirthYear) - Math.max(spouseStartAge, 62)) * 12),
+    Math.round((getFullRetirementAge(spouseBirthYear) - spouseStartAge) * 12),
     0,
   );
   const reduction =

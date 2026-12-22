@@ -94,6 +94,10 @@ describe('getSpousalTopUp', () => {
     expect(getSpousalTopUp(30_000, 10_000, 67, BORN_1965)).toBe(5_000);
     expect(getSpousalTopUp(30_000, 16_000, 67, BORN_1965)).toBe(0);
   });
+
+  it('pays nothing before 62', () => {
+    expect(getSpousalTopUp(30_000, 0, 61, BORN_1965)).toBe(0);
+  });
 });
 
 describe('getSurvivorBenefit', () => {

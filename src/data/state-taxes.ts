@@ -7,8 +7,8 @@
 // user can override them. This is not tax advice.
 //
 // Computed from the Tax Foundation's 2026 bracket tables plus rate changes
-// enacted since then: AR 3.7%, CO graduated rates (Amendment 87, under legal
-// challenge), GA 4.99% (a further 2027 cut depends on revenue), IN 2.9%,
+// enacted since then: AR 3.7%, CO graduated rates (Amendment 87, in force for
+// 2027 but being challenged in court as of Dec 2026, per KPMG and Bond Buyer), GA 4.99% (a further 2027 cut depends on revenue), IN 2.9%,
 // MS 3.75%, MT 5.4%, NC 3.49%, NE 3.99%, SC 1.99%/5.21%, UT 4.45%, WV 4.58% top.
 //
 // src/data/ is the single source of truth for these tables. They are consumed
@@ -77,6 +77,7 @@ const STATE_TAX_RATES: Record<string, number> = {
  * $70,000 a year at age 67+ after the state's retirement-income exclusions
  * (average of a single filer and a married couple). Social Security is excluded.
  * IL, IA, MS and PA exempt this income; CT, GA, MI and NJ do at this amount.
+ * Below the ages in STATE_RETIREMENT_AGE_RULES a higher rate applies.
  */
 const STATE_RETIREMENT_TAX_RATES: Record<string, number> = {
   AL: 0.032,
@@ -130,6 +131,38 @@ const STATE_RETIREMENT_TAX_RATES: Record<string, number> = {
   WV: 0.025,
   WI: 0.011,
   WY: 0,
+};
+
+/**
+ * States whose retirement-income exclusion starts at a certain age (59½ is
+ * entered as 60), with the rate on the same $70,000 before then. States not
+ * listed have no age condition (CT, IL, KY and OK exclude income at any age) or
+ * one that moves the rate by 0.1 point or less (IN, VT).
+ */
+const STATE_RETIREMENT_AGE_RULES: Record<string, { fromAge: number; rateBefore: number }> = {
+  AL: { fromAge: 65, rateBefore: 0.045 },
+  AR: { fromAge: 60, rateBefore: 0.033 },
+  CA: { fromAge: 65, rateBefore: 0.023 },
+  CO: { fromAge: 55, rateBefore: 0.026 },
+  DE: { fromAge: 60, rateBefore: 0.042 },
+  GA: { fromAge: 62, rateBefore: 0.037 },
+  IA: { fromAge: 55, rateBefore: 0.024 },
+  LA: { fromAge: 65, rateBefore: 0.022 },
+  ME: { fromAge: 55, rateBefore: 0.043 },
+  MD: { fromAge: 65, rateBefore: 0.04 },
+  MI: { fromAge: 60, rateBefore: 0.037 },
+  MS: { fromAge: 60, rateBefore: 0.026 },
+  MT: { fromAge: 65, rateBefore: 0.031 },
+  NJ: { fromAge: 62, rateBefore: 0.026 },
+  NY: { fromAge: 60, rateBefore: 0.041 },
+  // PA taxes early distributions only above the owner's own contributions,
+  // which it already taxed: half of the 3.07% rate is assumed
+  PA: { fromAge: 60, rateBefore: 0.015 },
+  RI: { fromAge: 67, rateBefore: 0.024 },
+  SC: { fromAge: 65, rateBefore: 0.021 },
+  VA: { fromAge: 65, rateBefore: 0.042 },
+  WV: { fromAge: 65, rateBefore: 0.032 },
+  WI: { fromAge: 67, rateBefore: 0.034 },
 };
 
 // Full state name → two-letter code, for UIs whose state dropdown stores full
@@ -203,8 +236,11 @@ export function getStateTaxRate(state: string): number {
 
 /**
  * Approximate effective state income tax rate on retirement account
- * distributions and pensions. Returns 0 for unknown states.
+ * distributions and pensions at the recipient's age. Returns 0 for unknown states.
  */
-export function getStateRetirementTaxRate(state: string): number {
-  return STATE_RETIREMENT_TAX_RATES[getStateCode(state) ?? ''] ?? 0;
+export function getStateRetirementTaxRate(state: string, age = 67): number {
+  const code = getStateCode(state) ?? '';
+  const ageRule = STATE_RETIREMENT_AGE_RULES[code];
+  if (ageRule && age < ageRule.fromAge) return ageRule.rateBefore;
+  return STATE_RETIREMENT_TAX_RATES[code] ?? 0;
 }

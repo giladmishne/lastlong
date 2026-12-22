@@ -176,13 +176,13 @@ const MEDICARE_ANNUAL_OOP = 3000;
 
 function getIRMAABracket(realIncome: number, filingStatus: FilingStatus): IRMAABracket {
   // IRMAA income tiers are inflation-indexed, so lookup uses income deflated
-  // to today's dollars. A tier includes its upper limit.
+  // to today's dollars. A tier includes its upper limit, except that the top
+  // tier starts at exactly $500,000 ($750,000 for couples).
   const brackets =
     filingStatus === 'married' ? IRMAA_BRACKETS_MARRIED : IRMAA_BRACKETS_SINGLE;
-  for (const bracket of brackets) {
-    if (realIncome <= bracket.magiMax) return bracket;
-  }
-  return brackets[brackets.length - 1];
+  const topBracket = brackets[brackets.length - 1];
+  if (realIncome >= topBracket.magiMin) return topBracket;
+  return brackets.find((bracket) => realIncome <= bracket.magiMax) ?? topBracket;
 }
 
 // Per-person Medicare cost. Each beneficiary pays their own premiums and
