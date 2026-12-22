@@ -6,24 +6,14 @@ export function fmtFull(value: number): string {
     style: 'currency',
     currency: 'USD',
     maximumFractionDigits: 0,
-  }).format(value);
+  }).format(Math.round(value) || 0); // "|| 0" avoids "-$0"
 }
 
-/**
- * Compact currency, e.g. $1.2M / $123k / $45.
- * `rounding: 'fixed'` uses toFixed(0) instead of Math.round (they differ on
- * negative halves and "-0"), preserving SummaryDashboard's original output.
- */
-export function fmtCompact(value: number, rounding: 'round' | 'fixed' = 'round'): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (Math.abs(value) >= 1_000) {
-    return rounding === 'fixed'
-      ? `$${(value / 1_000).toFixed(0)}k`
-      : `$${Math.round(value / 1_000)}k`;
-  }
-  return rounding === 'fixed' ? `$${value.toFixed(0)}` : `$${Math.round(value)}`;
+/** Compact currency, e.g. $1.2M / $123k / $45. */
+export function fmtCompact(value: number): string {
+  if (Math.abs(value) >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(value) >= 1_000) return `$${Math.round(value / 1_000)}k`;
+  return `$${Math.round(value)}`;
 }
 
 /**
@@ -33,4 +23,11 @@ export function fmtCompact(value: number, rounding: 'round' | 'fixed' = 'round')
 export function fmtPct(value: number, digits = 1, trimZeros = false): string {
   const fixed = (value * 100).toFixed(digits);
   return `${trimZeros ? parseFloat(fixed) : fixed}%`;
+}
+
+/** Whole-percent probability that never rounds an uncertain result to 0% or 100%. */
+export function fmtChance(probability: number): string {
+  if (probability > 0 && probability < 0.01) return '<1%';
+  if (probability > 0.99 && probability < 1) return '>99%';
+  return fmtPct(probability, 0);
 }
