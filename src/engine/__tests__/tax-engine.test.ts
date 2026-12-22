@@ -3,13 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  TABLE_YEAR,
-  calculateTaxableSSBenefits,
-  get401kLimit,
-  getHSALimit,
-  getRothIRALimit,
-} from '@/data/tax-brackets';
+import { TABLE_YEAR, calculateTaxableSSBenefits } from '@/data/tax-brackets';
 import { getStateRetirementTaxRate, getStateTaxRate } from '@/data/state-taxes';
 import { calculateFICA, estimateYearlyTax } from '@/engine/tax-engine';
 import type { YearlyTaxInput } from '@/engine/tax-engine';
@@ -199,21 +193,5 @@ describe('state tax', () => {
   it('returns 0 for unknown states', () => {
     expect(getStateTaxRate('Elsewhere')).toBe(0);
     expect(getStateRetirementTaxRate('')).toBe(0);
-  });
-});
-
-describe('contribution limits (IRS Notice 2026-66, Rev. Proc. 2026-24)', () => {
-  it('includes catch-up amounts by age', () => {
-    expect(get401kLimit(49)).toBe(25_500);
-    expect(get401kLimit(50)).toBe(34_000);
-    expect(get401kLimit(60)).toBe(37_250);
-    expect(getHSALimit(54, false)).toBe(4_500);
-    expect(getHSALimit(55, true)).toBe(10_000);
-  });
-
-  it('phases out Roth contributions between $158,000 and $173,000 for singles', () => {
-    expect(getRothIRALimit(158_000, 40, 'single')).toBe(7_500);
-    expect(getRothIRALimit(165_500, 40, 'single')).toBe(3_750);
-    expect(getRothIRALimit(173_000, 40, 'single')).toBe(0);
   });
 });

@@ -1,8 +1,7 @@
 // ============================================================================
 // Federal Tax, Social Security and Medicare Data (TABLE_YEAR)
-// Sources: IRS Rev. Proc. 2026-35 (income tax), Rev. Proc. 2026-24 (HSA),
-// Notice 2026-66 (retirement plans); SSA 2027 COLA notice (Federal Register
-// 2026-21796); CMS 2027 Medicare Parts A & B fact sheet.
+// Sources: IRS Rev. Proc. 2026-35 (income tax); SSA 2027 COLA notice (Federal
+// Register 2026-21796); CMS 2027 Medicare Parts A & B fact sheet.
 //
 // src/data/ is the single source of truth for these tables. They are consumed
 // by src/engine and src/components — do not redefine these values elsewhere.
@@ -206,26 +205,6 @@ export function getFederalPovertyLevel(householdSize: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Retirement Account Contribution Limits
-// ---------------------------------------------------------------------------
-
-export const CONTRIBUTION_LIMITS = {
-  traditional401k: 25500,
-  traditional401kCatchUp: 8500, // age 50-59 and 64+
-  traditional401kSuperCatchUp: 11750, // age 60-63 (SECURE 2.0)
-  rothIRA: 7500,
-  rothIRACatchUp: 1100, // age 50+
-  rothIRAIncomePhaseout: {
-    single: { start: 158000, end: 173000 },
-    married: { start: 250000, end: 260000 },
-    headOfHousehold: { start: 158000, end: 173000 },
-  } as Record<FilingStatus, { start: number; end: number }>,
-  hsaFamily: 9000,
-  hsaIndividual: 4500,
-  hsaCatchUp: 1000, // age 55+
-};
-
-// ---------------------------------------------------------------------------
 // Social Security
 //
 // The taxable wage base is SS_WAGE_BASE above. Full retirement age and
@@ -324,56 +303,4 @@ export function getStandardDeduction(
   }
 
   return deduction;
-}
-
-/**
- * Get the 401k contribution limit, accounting for catch-up provisions.
- *
- * @param age - Taxpayer's age
- * @returns Maximum employee 401k contribution
- */
-export function get401kLimit(age: number): number {
-  if (age >= 60 && age <= 63) {
-    return CONTRIBUTION_LIMITS.traditional401k + CONTRIBUTION_LIMITS.traditional401kSuperCatchUp;
-  }
-  if (age >= 50) {
-    return CONTRIBUTION_LIMITS.traditional401k + CONTRIBUTION_LIMITS.traditional401kCatchUp;
-  }
-  return CONTRIBUTION_LIMITS.traditional401k;
-}
-
-/**
- * Get the Roth IRA contribution limit, accounting for income phaseout.
- *
- * @param magi - Modified Adjusted Gross Income
- * @param age - Taxpayer's age
- * @param filingStatus - Filing status
- * @returns Maximum Roth IRA contribution allowed
- */
-export function getRothIRALimit(
-  magi: number,
-  age: number,
-  filingStatus: FilingStatus,
-): number {
-  const baseLimit = CONTRIBUTION_LIMITS.rothIRA + (age >= 50 ? CONTRIBUTION_LIMITS.rothIRACatchUp : 0);
-  const phaseout = CONTRIBUTION_LIMITS.rothIRAIncomePhaseout[filingStatus];
-
-  if (magi <= phaseout.start) return baseLimit;
-  if (magi >= phaseout.end) return 0;
-
-  const ratio = (phaseout.end - magi) / (phaseout.end - phaseout.start);
-  // Round up to nearest $10 per IRS rules
-  return Math.ceil((baseLimit * ratio) / 10) * 10;
-}
-
-/**
- * Get the HSA contribution limit.
- *
- * @param age - Taxpayer's age
- * @param isFamily - Whether the HDHP covers a family
- * @returns Maximum HSA contribution
- */
-export function getHSALimit(age: number, isFamily: boolean): number {
-  const base = isFamily ? CONTRIBUTION_LIMITS.hsaFamily : CONTRIBUTION_LIMITS.hsaIndividual;
-  return base + (age >= 55 ? CONTRIBUTION_LIMITS.hsaCatchUp : 0);
 }

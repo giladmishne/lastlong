@@ -210,10 +210,10 @@ export interface TaxBreakdown {
   niit: number;
   total: number;
   effectiveRate: number;
-  marginalRate: number;
   // Income composition (for display purposes)
   ordinaryIncome: number;
   taxableSocialSecurity: number;
+  /** Realized long-term gains and qualified dividends. */
   longTermCapitalGains: number;
   /** MAGI for the ACA premium subsidy: AGI plus untaxed Social Security. */
   acaMagi: number;
@@ -371,12 +371,6 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
 
   const total = federal + capitalGains + niit + fica + state;
 
-  // Bracket the last dollar of ordinary income falls in
-  let marginalRate = 0;
-  for (const bracket of brackets) {
-    if (ordinaryTaxableIncome > bracket.min) marginalRate = bracket.rate;
-  }
-
   return {
     federal: roundToCents(federal),
     state: roundToCents(state),
@@ -385,10 +379,9 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
     niit: roundToCents(niit),
     total: roundToCents(total),
     effectiveRate: agi > 0 ? Math.round((total / agi) * 10000) / 10000 : 0,
-    marginalRate,
     ordinaryIncome: Math.round(ordinaryIncome),
     taxableSocialSecurity: Math.round(taxableSocialSecurity),
-    longTermCapitalGains: Math.round(ltcg),
+    longTermCapitalGains: Math.round(preferentialIncome),
     acaMagi: agi + socialSecurity - taxableSocialSecurity,
     irmaaMagi: agi,
   };
