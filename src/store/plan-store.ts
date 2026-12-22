@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type {
   FirePlan,
   SimulationResult,
@@ -17,7 +17,9 @@ import type {
 import { DEFAULT_EXPENSE_CATEGORIES } from '../engine/types';
 import type { LocationTierPreset } from '../data/location-presets';
 import { createDefaultPlan } from './defaults';
+import { readSavedPlans } from './saved-plans';
 import { runSimulationAsync } from '../engine/run-async';
+import { upgradeV1Plan } from './upgrade-plan';
 
 /** Generate a unique id for list items (children, events, expenses). */
 export function generateId(): string {
@@ -55,17 +57,27 @@ function mergeValidated<T extends object>(defaults: T, parsed: unknown): T {
   return result as T;
 }
 
+/** Entries kept per list, so that a hostile link or file cannot stall the page. */
+const MAX_LIST_LENGTH = 100;
+
 function objectItems(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
-    ? value.filter(
-        (item): item is Record<string, unknown> =>
-          typeof item === 'object' && item !== null && !Array.isArray(item),
-      )
+    ? value
+        .slice(0, MAX_LIST_LENGTH)
+        .filter(
+          (item): item is Record<string, unknown> =>
+            typeof item === 'object' && item !== null && !Array.isArray(item),
+        )
     : [];
 }
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+/** Events may lie in the past: they stay at their stored age rather than moving to today. */
+function clampEventAge(age: number): number {
+  return clamp(age, 0, 120);
 }
 
 /**
@@ -100,7 +112,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   ] as const) {
     housing[key] = Math.max(housing[key], 0);
   }
-  housing.downsizeAge = clamp(housing.downsizeAge, personal.age, 120);
+  housing.downsizeAge = clampEventAge(housing.downsizeAge);
   // monthlyMortgagePayment is derived; recompute rather than trusting the JSON
   housing.monthlyMortgagePayment = computeMonthlyPayment(
     housing.mortgageBalance,
@@ -130,12 +142,11 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
       }))
     : defaults.expenses.categories.map((category) => ({ ...category }));
   // Older plans stored rent as an ordinary expense category
-  if (!housing.ownsHome) {
-    const rent = expenses.categories.filter((c) => c.name === 'Rent');
-    if (rent.length > 0) {
-      if (housing.annualRent === 0) housing.annualRent = rent.reduce((sum, c) => sum + c.annual, 0);
-      expenses.categories = expenses.categories.filter((c) => c.name !== 'Rent');
-    }
+  if (!housing.ownsHome && housing.annualRent === 0) {
+    housing.annualRent = expenses.categories
+      .filter((c) => c.name === 'Rent')
+      .reduce((sum, c) => sum + c.annual, 0);
+    expenses.categories = expenses.categories.filter((c) => c.name !== 'Rent');
   }
   expenses.totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
   if (expenses.retirementHealthcareOverride !== null) {
@@ -153,7 +164,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   assumptions.stockAllocation = clamp(assumptions.stockAllocation, 0, 1);
   assumptions.glidePathEndStocks = clamp(assumptions.glidePathEndStocks, 0, 1);
   assumptions.glidePathYears = clamp(assumptions.glidePathYears, 1, 100);
-  assumptions.targetRetirementAge = clamp(assumptions.targetRetirementAge, personal.age, 100);
+  assumptions.targetRetirementAge = clamp(assumptions.targetRetirementAge, 18, 100);
   assumptions.monteCarloTrials = clamp(Math.round(assumptions.monteCarloTrials), 1, 100_000);
   assumptions.withdrawalRate = clamp(assumptions.withdrawalRate, 0, 1);
   assumptions.socialSecurityReduction = clamp(assumptions.socialSecurityReduction, 0, 1);
@@ -192,7 +203,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
       income.spouseRetirementAge =
         income.spouseRetirementAge === null
           ? null
-          : clamp(income.spouseRetirementAge, personal.spouseAge ?? 18, 100);
+          : clamp(income.spouseRetirementAge, 18, 100);
       income.estimatedSSBenefit =
         income.estimatedSSBenefit === null ? null : Math.max(income.estimatedSSBenefit, 0);
       income.spouseSSBenefit =
@@ -212,7 +223,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           { age: personal.age, newIncome: 0, description: '' },
           change,
         );
-        normalized.age = clamp(normalized.age, personal.age, 120);
+        normalized.age = clampEventAge(normalized.age);
         normalized.newIncome = Math.max(normalized.newIncome, 0);
         return normalized;
       });
@@ -243,9 +254,9 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
             expense,
           );
           normalized.amount = Math.max(normalized.amount, 0);
-          normalized.age = clamp(normalized.age, personal.age, 120);
-          if (normalized.recurringEndAge !== undefined) {
-            normalized.recurringEndAge = clamp(normalized.recurringEndAge, normalized.age, 120);
+          normalized.age = clampEventAge(normalized.age);
+          if (typeof expense.recurringEndAge === 'number' && Number.isFinite(expense.recurringEndAge)) {
+            normalized.recurringEndAge = clamp(expense.recurringEndAge, normalized.age, 120);
           }
           return normalized;
         })
@@ -261,7 +272,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
             inheritance,
           );
           normalized.amount = Math.max(normalized.amount, 0);
-          normalized.expectedAge = clamp(normalized.expectedAge, personal.age, 120);
+          normalized.expectedAge = clampEventAge(normalized.expectedAge);
           normalized.probability = clamp(normalized.probability, 0, 1);
           if (normalized.isRetirementAccount) normalized.taxable = false;
           return normalized;
@@ -289,7 +300,8 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           );
           normalized.inflationSpike = clamp(normalized.inflationSpike, -0.99, 1);
           normalized.recoveryYears = clamp(Math.round(normalized.recoveryYears), 0, 100);
-          normalized.startAge = clamp(normalized.startAge, personal.age, 120);
+          normalized.startAge = clampEventAge(normalized.startAge);
+          if (typeof event.presetKey === 'string') normalized.presetKey = event.presetKey;
           return normalized;
         })
       : defaults.stressEvents,
@@ -297,13 +309,52 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   };
 }
 
+/** Whether two plans hold the same values, regardless of how they were built. */
+export function samePlan(a: FirePlan, b: FirePlan): boolean {
+  return JSON.stringify(normalizePlan(a)) === JSON.stringify(normalizePlan(b));
+}
+
+/** Whether the plan holds nothing of the user's: it is still the default. */
+export function isDefaultPlan(plan: FirePlan): boolean {
+  return samePlan(plan, createDefaultPlan());
+}
+
+/** Largest plan JSON accepted from a link or file; a real plan is a few kilobytes. */
+export const MAX_PLAN_BYTES = 1_000_000;
+
+/** Read a plan from a share link or an exported file. Throws if it does not hold one. */
+export function parsePlan(json: string): FirePlan {
+  if (json.length > MAX_PLAN_BYTES) throw new Error('Plan is too large');
+  const parsed = JSON.parse(json) as Partial<FirePlan> | null;
+  if (typeof parsed?.personal !== 'object' || parsed.personal === null) {
+    throw new Error('Not a Last Long plan');
+  }
+  return normalizePlan(parsed);
+}
+
 // ---------------------------------------------------------------------------
 // Store shape
 // ---------------------------------------------------------------------------
 
+/** Message shown under the header until it is dismissed or replaced. */
+export interface Notice {
+  kind: 'info' | 'error';
+  text: string;
+  /** The plan that was just replaced; shown as an Undo button. */
+  undoTo?: FirePlan;
+}
+
 interface PlanState {
   /** The full plan data the user is editing. */
   plan: FirePlan;
+
+  /** The user's last plan that a switch would otherwise have lost, so it can be restored. */
+  previousPlan: FirePlan | null;
+
+  /** Changes with every plan switch; components that hold edit state use it as their key. */
+  planVersion: number;
+
+  notice: Notice | null;
 
   /** Simulation output – null until the user runs calculate(). */
   result: SimulationResult | null;
@@ -356,12 +407,17 @@ interface PlanActions {
   calculate: () => Promise<void>;
 
   // ── Plan lifecycle ─────────────────────────────────────────────────────
+  /**
+   * Switch to another plan and show `message` with an Undo button. The current
+   * plan becomes previousPlan unless it is unchanged, the default or a saved plan.
+   */
+  replacePlan: (plan: FirePlan, message: string) => void;
   resetPlan: () => void;
-  importPlanFromJSON: (json: string) => void;
 
   // ── UI helpers ─────────────────────────────────────────────────────────
   setActiveTab: (tab: string) => void;
   setShowResults: (show: boolean) => void;
+  setNotice: (notice: Notice | null) => void;
 }
 
 export type PlanStore = PlanState & PlanActions;
@@ -373,6 +429,9 @@ export type PlanStore = PlanState & PlanActions;
 function initialState(): PlanState {
   return {
     plan: createDefaultPlan(),
+    previousPlan: null,
+    planVersion: 0,
+    notice: null,
     result: null,
     activeTab: 'personal',
     isCalculating: false,
@@ -384,6 +443,40 @@ function initialState(): PlanState {
 // ---------------------------------------------------------------------------
 // Store implementation
 // ---------------------------------------------------------------------------
+
+/** Whether the browser refused the last attempt to read or save the plan. */
+export const useStorageStatus = create(() => ({ failed: false }));
+
+/** localStorage throws when the browser blocks it or it is full; the app then runs unsaved. */
+const safeLocalStorage: StateStorage = {
+  getItem: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      useStorageStatus.setState({ failed: true });
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+      useStorageStatus.setState({ failed: false });
+    } catch (error) {
+      console.warn('The plan could not be saved in this browser:', error);
+      useStorageStatus.setState({ failed: true });
+    }
+  },
+  removeItem: (key) => {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Nothing was stored
+    }
+  },
+};
+
+/** Identifies the newest calculation, so that an older one still running cannot set the result. */
+let latestCalculation = 0;
 
 export const usePlanStore = create<PlanStore>()(
   persist(
@@ -590,45 +683,55 @@ export const usePlanStore = create<PlanStore>()(
       // ── Calculation ──────────────────────────────────────────────────────────
 
       calculate: async () => {
+        const calculation = ++latestCalculation;
         set({ isCalculating: true, showResults: false, calcError: null });
 
-        // Yield a macrotask so the spinner paints before the synchronous simulation.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        // The plan can be edited while the simulation runs; repeat until the
+        // outcome belongs to the plan on screen.
+        while (true) {
+          const { plan } = get();
+          let outcome: Partial<PlanState>;
+          try {
+            outcome = { result: await runSimulationAsync(plan), showResults: true };
+          } catch (error) {
+            console.error('Projection engine failed:', error);
+            outcome = { calcError: error instanceof Error ? error.message : 'Simulation failed' };
+          }
 
-        try {
-          const result = await runSimulationAsync(get().plan);
-
-          set({ result, isCalculating: false, showResults: true });
-        } catch (error) {
-          console.error('Projection engine failed:', error);
-          set({
-            isCalculating: false,
-            calcError: error instanceof Error ? error.message : 'Simulation failed',
-          });
+          if (calculation !== latestCalculation) return;
+          if (get().plan === plan) {
+            set({ ...outcome, isCalculating: false });
+            return;
+          }
         }
       },
 
       // ── Plan lifecycle ───────────────────────────────────────────────────────
 
-      resetPlan: () => set(initialState()),
-
-      importPlanFromJSON: (json) => {
-        try {
-          const parsed = JSON.parse(json) as Partial<FirePlan>;
-          if (typeof parsed !== 'object' || parsed === null) {
-            throw new Error('Plan JSON must be an object');
-          }
-
-          set({
-            plan: normalizePlan(parsed),
+      replacePlan: (plan, message) => {
+        latestCalculation++;
+        set((s) => {
+          const unchanged = samePlan(s.plan, plan);
+          const isKept =
+            unchanged ||
+            isDefaultPlan(s.plan) ||
+            readSavedPlans().some((saved) => samePlan(saved.plan, s.plan));
+          return {
+            plan,
+            previousPlan: isKept ? s.previousPlan : s.plan,
+            planVersion: s.planVersion + 1,
+            notice: { kind: 'info', text: message, undoTo: unchanged ? undefined : s.plan },
             result: null,
+            isCalculating: false,
             showResults: false,
             calcError: null,
-          });
-        } catch (error) {
-          console.error('Failed to import plan:', error);
-          throw error;
-        }
+          };
+        });
+      },
+
+      resetPlan: () => {
+        get().replacePlan(createDefaultPlan(), 'Plan reset to the default values.');
+        set({ activeTab: 'personal' });
       },
 
       // ── UI helpers ───────────────────────────────────────────────────────────
@@ -636,26 +739,38 @@ export const usePlanStore = create<PlanStore>()(
       setActiveTab: (tab) => set({ activeTab: tab }),
 
       setShowResults: (show) => set({ showResults: show }),
+
+      setNotice: (notice) => set({ notice }),
     }),
     {
       name: 'lastlong-plan',
-      version: 1,
-      storage: createJSONStorage(() => localStorage),
-      // Persist only the plan itself — results are recomputable and UI state
+      version: 2,
+      migrate: (persistedState) => {
+        const { plan } = persistedState as { plan?: Partial<FirePlan> };
+        return { plan: plan ? upgradeV1Plan(normalizePlan(plan)) : undefined };
+      },
+      storage: createJSONStorage(() => safeLocalStorage),
+      // Persist only the plans — results are recomputable and UI state
       // (active tab, spinners, errors) should not survive a reload.
-      partialize: (s) => ({ plan: s.plan }),
+      partialize: (s) => ({ plan: s.plan, previousPlan: s.previousPlan }),
       // Saved plans go through the same normalization as imported share URLs,
       // so a plan persisted under an older schema rehydrates safely.
       merge: (persistedState, currentState) => {
-        const persisted = persistedState as { plan?: Partial<FirePlan> } | null;
+        const persisted = persistedState as Partial<
+          Record<'plan' | 'previousPlan', Partial<FirePlan> | null>
+        > | null;
         if (!persisted?.plan || typeof persisted.plan !== 'object') {
           return currentState;
         }
-        return { ...currentState, plan: normalizePlan(persisted.plan) };
+        return {
+          ...currentState,
+          plan: normalizePlan(persisted.plan),
+          planVersion: currentState.planVersion + 1,
+          previousPlan: persisted.previousPlan ? normalizePlan(persisted.previousPlan) : null,
+        };
       },
       // The page is prerendered with default state; rehydration is triggered
-      // after mount (see page.tsx) to avoid a hydration mismatch, and before
-      // the URL-hash import so a shared link overrides the saved plan.
+      // after mount (see page.tsx) to avoid a hydration mismatch.
       skipHydration: true,
     },
   ),

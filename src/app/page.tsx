@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { usePlanStore } from '../store/plan-store';
+import type { FirePlan } from '../engine/types';
+import { isDefaultPlan, samePlan, usePlanStore, useStorageStatus } from '../store/plan-store';
+import { hasSharedPlan, readSharedPlan } from '../store/share-link';
+import Dialog, { DialogButton } from '../components/plan/Dialog';
+import PlansDialog from '../components/plan/PlansDialog';
 import PersonalTab from '../components/inputs/PersonalTab';
 import IncomeTab from '../components/inputs/IncomeTab';
 import AssetsTab from '../components/inputs/AssetsTab';
@@ -16,6 +20,7 @@ import ProjectionTable from '../components/outputs/ProjectionTable';
 import ScenarioComparison from '../components/outputs/ScenarioComparison';
 import ExportButton from '../components/outputs/ExportButton';
 import InputsSummary from '../components/outputs/InputsSummary';
+import DollarsToggle from '../components/outputs/DollarsToggle';
 
 // The chart components pull in recharts; load them lazily so the library
 // stays out of the initial bundle (they only render after Calculate).
@@ -66,89 +71,93 @@ export default function Home() {
   const calcError = usePlanStore((s) => s.calcError);
   const calculate = usePlanStore((s) => s.calculate);
   const setShowResults = usePlanStore((s) => s.setShowResults);
-  const resetPlan = usePlanStore((s) => s.resetPlan);
-  const importPlanFromJSON = usePlanStore((s) => s.importPlanFromJSON);
+  const notice = usePlanStore((s) => s.notice);
+  const setNotice = usePlanStore((s) => s.setNotice);
+  const replacePlan = usePlanStore((s) => s.replacePlan);
 
-  const [urlNotification, setUrlNotification] = useState<string | null>(null);
+  const storageFailed = useStorageStatus((s) => s.failed);
 
-  // On mount: restore the auto-saved plan, then apply a share URL if present
-  // (#plan=<base64>) — a shared link takes precedence over the saved plan.
+  const [plansOpen, setPlansOpen] = useState(false);
+  /** Plan from an opened share link, waiting for the user to accept it. */
+  const [sharedPlan, setSharedPlan] = useState<FirePlan | null>(null);
+
+  // Restore the auto-saved plan, then open a share link if there is one, now
+  // or when one is pasted into this tab later.
   useEffect(() => {
-    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const openSharedPlan = async () => {
+      const { hash, pathname } = window.location;
+      if (!hasSharedPlan(hash)) return;
+      // Clear the link first, so the plan is not left in the address bar
+      window.history.replaceState(null, '', pathname);
 
-    const loadFromHash = () => {
+      let shared: FirePlan;
       try {
-        const hash = window.location.hash;
-        if (!hash.startsWith('#plan=')) return;
+        shared = await readSharedPlan(hash);
+      } catch (error) {
+        console.error('Failed to read the shared plan:', error);
+        setNotice({
+          kind: 'error',
+          text: 'This share link is damaged or incomplete, so the shared plan could not be opened. Your own plan has not changed.',
+        });
+        return;
+      }
 
-        const encoded = hash.slice('#plan='.length);
-        const json = decodeURIComponent(atob(encoded));
-        importPlanFromJSON(json);
-
-        // Clear the hash so it does not persist on reload after editing
-        window.history.replaceState(null, '', window.location.pathname);
-
-        // Show notification briefly, deferred to avoid synchronous setState in effect
-        timers.push(setTimeout(() => setUrlNotification('Plan loaded from shared URL'), 0));
-        timers.push(setTimeout(() => setUrlNotification(null), 4000));
-      } catch (err) {
-        console.error('Failed to load plan from URL hash:', err);
+      const { plan } = usePlanStore.getState();
+      if (isDefaultPlan(plan) || samePlan(plan, shared)) {
+        // The user has no plan of their own to lose
+        replacePlan(shared, 'Shared plan opened.');
+      } else {
+        setSharedPlan(shared);
       }
     };
 
     // Rehydration is skipped at store creation (skipHydration) to avoid a
     // hydration mismatch with the prerendered default-state HTML.
-    Promise.resolve(usePlanStore.persist.rehydrate()).then(loadFromHash);
+    void Promise.resolve(usePlanStore.persist.rehydrate()).then(openSharedPlan);
 
-    return () => timers.forEach(clearTimeout);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    window.addEventListener('hashchange', openSharedPlan);
+    return () => window.removeEventListener('hashchange', openSharedPlan);
+  }, [replacePlan, setNotice]);
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* URL import notification */}
-      {urlNotification && (
-        <div className="fixed top-0 left-0 right-0 z-[100] flex justify-center pointer-events-none">
-          <div className="mt-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-lg pointer-events-auto">
-            {urlNotification}
-          </div>
-        </div>
-      )}
-
       {/* Header */}
       <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
-            <div className="flex items-center gap-3">
-              <h1 className="text-xl font-bold text-gray-900">
+            <div className="flex items-center gap-3 whitespace-nowrap">
+              <h1 className="text-lg sm:text-xl font-bold text-gray-900">
                 Last Long
               </h1>
               <span className="hidden sm:inline text-sm text-gray-500">
                 Will the money last?
               </span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 sm:gap-3 whitespace-nowrap">
               <button
-                onClick={resetPlan}
-                className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => setPlansOpen(true)}
+                className="px-2 sm:px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
               >
-                Reset
+                Plans
               </button>
               {showResults && result && (
                 <button
                   onClick={() => setShowResults(false)}
-                  className="px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
+                  className="px-2 sm:px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
                 >
-                  Edit Inputs
+                  Edit<span className="sr-only sm:not-sr-only"> Inputs</span>
                 </button>
               )}
               <button
                 onClick={() => void calculate()}
                 disabled={isCalculating}
-                className="px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="px-4 sm:px-5 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {isCalculating ? (
                   <span className="flex items-center gap-2">
-                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
+                    <svg aria-hidden="true" className="animate-spin h-4 w-4" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                     </svg>
@@ -163,10 +172,69 @@ export default function Home() {
         </div>
       </header>
 
+      {storageFailed && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+          <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+            Your plan is not being saved in this browser, because its storage is blocked or full.
+            To keep the plan, export it as a file under Plans.
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+          <div
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+            className={`flex items-center gap-4 rounded-lg border px-4 py-2 text-sm ${
+              notice.kind === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <span className="flex-1">{notice.text}</span>
+            {notice.undoTo && (
+              <button
+                type="button"
+                onClick={() => replacePlan(notice.undoTo!, 'Previous plan restored.')}
+                className="font-medium underline"
+              >
+                Undo
+              </button>
+            )}
+            <button type="button" onClick={() => setNotice(null)} className="font-medium underline">
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {plansOpen && <PlansDialog onClose={() => setPlansOpen(false)} />}
+
+      {sharedPlan && (
+        <Dialog title="Open the shared plan?" onClose={() => setSharedPlan(null)}>
+          <p className="text-sm text-gray-600">
+            It will replace the plan you have now. Your plan is kept, and you can bring it back
+            with Undo or under Plans.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <DialogButton onClick={() => setSharedPlan(null)}>Keep my plan</DialogButton>
+            <DialogButton
+              primary
+              onClick={() => {
+                replacePlan(sharedPlan, 'Shared plan opened.');
+                setSharedPlan(null);
+              }}
+            >
+              Open shared plan
+            </DialogButton>
+          </div>
+        </Dialog>
+      )}
+
       {/* Calculation error (from either Calculate button) */}
       {calcError && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
             Calculation failed: {calcError}
           </div>
         </div>
@@ -208,31 +276,36 @@ function InputView({
   activeTab: string;
   setActiveTab: (tab: string) => void;
 }) {
+  const planVersion = usePlanStore((s) => s.planVersion);
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
       {/* Tab Navigation */}
-      <nav className="flex gap-1 overflow-x-auto pb-2 mb-6 border-b border-gray-200">
+      <nav aria-label="Plan sections" className="grid grid-cols-4 sm:flex gap-1 sm:overflow-x-auto pb-2 mb-6 border-b border-gray-200">
         {INPUT_TABS.map((tab) => (
           <button
             key={tab.id}
+            type="button"
+            aria-current={activeTab === tab.id ? 'true' : undefined}
             onClick={() => setActiveTab(tab.id)}
             className={`
-              flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg whitespace-nowrap transition-colors
+              flex flex-col sm:flex-row items-center gap-1 sm:gap-2 px-1 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-t-lg whitespace-nowrap transition-colors
               ${activeTab === tab.id
                 ? 'bg-white text-blue-600 border border-gray-200 border-b-white -mb-px'
                 : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
               }
             `}
           >
-            <span className="text-base">{tab.icon}</span>
-            <span className="hidden sm:inline">{tab.label}</span>
+            <span aria-hidden="true" className="text-base">{tab.icon}</span>
+            {tab.label}
           </button>
         ))}
       </nav>
 
       {/* Tab Content */}
-      <div className="bg-white rounded-lg border border-gray-200 p-6">
-        <TabContent tabId={activeTab} />
+      <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
+        {/* The key discards half-finished edits when the plan is switched */}
+        <TabContent key={planVersion} tabId={activeTab} />
       </div>
 
       {/* Navigation Buttons */}
@@ -289,11 +362,12 @@ function CalculateButton() {
 function ResultsView() {
   return (
     <div id="fire-results" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-gray-900">Your Analysis</h2>
         <ExportButton />
       </div>
 
+      <DollarsToggle />
       <SummaryDashboard />
 
       <section>

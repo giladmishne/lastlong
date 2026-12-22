@@ -2,69 +2,42 @@
 
 import { usePlanStore } from '../../store/plan-store';
 import { Home, ArrowDownRight } from 'lucide-react';
-import { formatCurrency, parseCurrency, CurrencyInput, PercentInput } from './fields';
+import {
+  formatCurrency,
+  CurrencyInput,
+  IntegerInput,
+  PercentInput,
+  Toggle,
+} from './fields';
 
-/**
- * Upsert a "Rent" expense category in the expenses list. If one already
- * exists, update its annual value; otherwise, add it as the first category.
- */
-function useRentSync() {
-  const categories = usePlanStore((s) => s.plan.expenses.categories);
-  const updateExpenses = usePlanStore((s) => s.updateExpenses);
-
-  /** Set the annual rent value in the expense categories. */
-  const setRentExpense = (annualRent: number) => {
-    const existingIdx = categories.findIndex(
-      (c) => c.name === 'Rent',
-    );
-
-    let updated;
-    if (existingIdx >= 0) {
-      updated = categories.map((c, i) =>
-        i === existingIdx ? { ...c, annual: annualRent } : c,
-      );
-    } else {
-      updated = [{ name: 'Rent', annual: annualRent }, ...categories];
-    }
-
-    const newTotal = updated.reduce((sum, c) => sum + c.annual, 0);
-    updateExpenses({ categories: updated, totalAnnual: newTotal });
-  };
-
-  /** Remove the "Rent" category when switching back to owning. */
-  const removeRentExpense = () => {
-    const updated = categories.filter((c) => c.name !== 'Rent');
-    const newTotal = updated.reduce((sum, c) => sum + c.annual, 0);
-    updateExpenses({ categories: updated, totalAnnual: newTotal });
-  };
-
-  const currentRentAnnual =
-    categories.find((c) => c.name === 'Rent')?.annual ?? 0;
-
-  return { setRentExpense, removeRentExpense, currentRentAnnual };
-}
+// Share of the sale price lost to agent fees and closing costs, for the proceeds estimate
+const SELLING_COST_RATE = 0.06;
 
 export default function HousingTab() {
   const housing = usePlanStore((s) => s.plan.housing);
   const personal = usePlanStore((s) => s.plan.personal);
   const updateHousing = usePlanStore((s) => s.updateHousing);
-  const { setRentExpense, removeRentExpense, currentRentAnnual } = useRentSync();
 
   // Derived by the store's updateHousing from balance, rate, and years
   const monthlyPayment = housing.monthlyMortgagePayment;
 
   const annualPropertyTax = Math.round(housing.homeValue * housing.propertyTaxRate);
   const annualMortgage = monthlyPayment * 12;
-  const totalAnnualHousingCost = housing.ownsHome
-    ? annualMortgage + annualPropertyTax + housing.homeInsurance + housing.maintenanceAnnual
-    : 0;
-
-  const monthlyRent = Math.round(currentRentAnnual / 12);
+  const totalAnnualHousingCost =
+    annualMortgage + annualPropertyTax + housing.homeInsurance + housing.maintenanceAnnual;
+  const estimatedDownsizeProceeds = Math.max(
+    0,
+    Math.round(
+      housing.homeValue * (1 - SELLING_COST_RATE) -
+        housing.mortgageBalance -
+        housing.downsizeHomeValue,
+    ),
+  );
 
   return (
     <div className="space-y-6">
       {/* Own vs Rent Toggle */}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
+      <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-5">
           <Home className="w-5 h-5 text-blue-600" />
           <h3 className="text-lg font-semibold text-gray-900">Housing Status</h3>
@@ -73,10 +46,8 @@ export default function HousingTab() {
         <div className="flex gap-3">
           <button
             type="button"
-            onClick={() => {
-              updateHousing({ ownsHome: true });
-              removeRentExpense();
-            }}
+            aria-pressed={housing.ownsHome}
+            onClick={() => updateHousing({ ownsHome: true })}
             className={`flex-1 py-3 px-4 rounded-lg border-2 text-sm font-medium transition-all ${
               housing.ownsHome
                 ? 'border-blue-600 bg-blue-50 text-blue-700'
@@ -87,13 +58,13 @@ export default function HousingTab() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              updateHousing({ ownsHome: false });
-              // Ensure a Rent category exists when switching to renter
-              if (currentRentAnnual === 0) {
-                setRentExpense(24000); // $2,000/mo default
-              }
-            }}
+            aria-pressed={!housing.ownsHome}
+            onClick={() =>
+              updateHousing({
+                ownsHome: false,
+                annualRent: housing.annualRent || 24_000, // $2,000/mo default
+              })
+            }
             className={`flex-1 py-3 px-4 rounded-lg border-2 text-sm font-medium transition-all ${
               !housing.ownsHome
                 ? 'border-blue-600 bg-blue-50 text-blue-700'
@@ -107,28 +78,16 @@ export default function HousingTab() {
 
       {/* Rent Input (only if renting) */}
       {!housing.ownsHome && (
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
+        <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
           <h3 className="text-lg font-semibold text-gray-900 mb-5">Rent Details</h3>
 
           <div className="max-w-sm">
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Monthly Rent
-            </label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
-              <input
-                type="text"
-                value={formatCurrency(monthlyRent)}
-                onChange={(e) => {
-                  const monthly = Math.max(0, parseCurrency(e.target.value));
-                  setRentExpense(monthly * 12);
-                }}
-                className="w-full pl-7 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              = ${formatCurrency(currentRentAnnual)}/year &mdash; automatically included in your expenses
-            </p>
+            <CurrencyInput
+              label="Monthly Rent"
+              value={Math.round((housing.annualRent / 12) * 100) / 100}
+              onChange={(v) => updateHousing({ annualRent: v * 12 })}
+              helpText={`= $${formatCurrency(Math.round(housing.annualRent))}/year in today's dollars. Rent continues in full after you retire.`}
+            />
           </div>
         </div>
       )}
@@ -136,7 +95,7 @@ export default function HousingTab() {
       {/* Home Details (only if owning) */}
       {housing.ownsHome && (
         <>
-          <div className="bg-white rounded-xl border border-gray-200 p-6">
+          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
             <h3 className="text-lg font-semibold text-gray-900 mb-5">Home Details</h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -160,28 +119,18 @@ export default function HousingTab() {
                 onChange={(v) => updateHousing({ mortgageRate: v })}
                 min={0}
                 max={15}
-                step={0.125}
-                decimals={3}
+              />
+
+              <IntegerInput
+                label="Years Left on Mortgage"
+                value={housing.mortgageYearsLeft}
+                onChange={(v) => updateHousing({ mortgageYearsLeft: v })}
+                min={0}
+                max={40}
               />
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Years Left on Mortgage</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={40}
-                  value={housing.mortgageYearsLeft}
-                  onChange={(e) => updateHousing({ mortgageYearsLeft: Number(e.target.value) })}
-                  onBlur={(e) => {
-                    const v = Math.max(0, Math.min(40, Number(e.target.value)));
-                    updateHousing({ mortgageYearsLeft: v });
-                  }}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Monthly Payment (P&amp;I)</label>
+                <p className="text-sm font-medium text-gray-700 mb-1">Monthly Payment (P&amp;I)</p>
                 <div className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-800 font-mono">
                   ${formatCurrency(monthlyPayment)}
                 </div>
@@ -196,8 +145,6 @@ export default function HousingTab() {
                 onChange={(v) => updateHousing({ propertyTaxRate: v })}
                 min={0}
                 max={5}
-                step={0.05}
-                decimals={2}
                 helpText={`= $${formatCurrency(annualPropertyTax)}/year`}
               />
 
@@ -223,7 +170,7 @@ export default function HousingTab() {
                   ${formatCurrency(totalAnnualHousingCost)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2 text-xs text-gray-500">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 mt-2 text-xs text-gray-500">
                 <span>Mortgage: ${formatCurrency(annualMortgage)}</span>
                 <span>Property Tax: ${formatCurrency(annualPropertyTax)}</span>
                 <span>Insurance: ${formatCurrency(housing.homeInsurance)}</span>
@@ -233,66 +180,58 @@ export default function HousingTab() {
           </div>
 
           {/* Downsize Plan */}
-          <div className="bg-white rounded-xl border border-gray-200 p-6">
+          <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6">
             <div className="flex items-center justify-between mb-5">
               <div className="flex items-center gap-2">
                 <ArrowDownRight className="w-5 h-5 text-blue-600" />
                 <h3 className="text-lg font-semibold text-gray-900">Downsize Plan</h3>
               </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={housing.planToDownsize}
-                  onChange={(e) => updateHousing({ planToDownsize: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:bg-blue-600 peer-focus:ring-2 peer-focus:ring-blue-300 after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full" />
-                <span className="ml-2 text-sm text-gray-600">
-                  {housing.planToDownsize ? 'Yes' : 'No'}
-                </span>
-              </label>
+              <Toggle
+                label="Plan to downsize"
+                checked={housing.planToDownsize}
+                onChange={(v) => updateHousing({ planToDownsize: v })}
+              />
             </div>
 
             {housing.planToDownsize ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Downsize Age</label>
-                  <input
-                    type="number"
-                    min={personal.age + 1}
-                    max={100}
-                    value={housing.downsizeAge}
-                    onChange={(e) => updateHousing({ downsizeAge: Number(e.target.value) })}
-                    onBlur={(e) => {
-                      const v = Math.max(personal.age + 1, Math.min(100, Number(e.target.value)));
-                      updateHousing({ downsizeAge: v });
-                    }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">When you plan to sell and downsize</p>
-                </div>
+                <IntegerInput
+                  label="Downsize Age"
+                  value={housing.downsizeAge}
+                  onChange={(v) => updateHousing({ downsizeAge: v })}
+                  min={personal.age}
+                  max={100}
+                  helpText="When you plan to sell and downsize"
+                  warning={
+                    housing.downsizeAge < personal.age
+                      ? 'In the past, ignored. Enter your current home as Home Value.'
+                      : undefined
+                  }
+                />
 
                 <CurrencyInput
                   label="New Home Value"
                   value={housing.downsizeHomeValue}
                   onChange={(v) => updateHousing({ downsizeHomeValue: v })}
-                  helpText="Cost of the smaller home"
+                  helpText="Cost of the smaller home, in today's dollars"
                 />
 
                 <CurrencyInput
                   label="Net Proceeds"
                   value={housing.downsizeProceedsNet}
                   onChange={(v) => updateHousing({ downsizeProceedsNet: v })}
-                  helpText="After selling costs, reinvested into portfolio"
+                  helpText="Today's dollars left to invest after selling costs, paying off the mortgage and buying the new home"
                 />
 
                 <div className="md:col-span-2 lg:col-span-3 bg-blue-50 rounded-lg p-3">
                   <p className="text-sm text-blue-700">
-                    Estimated equity at downsize:{' '}
+                    At today&apos;s values, about{' '}
                     <span className="font-semibold">
-                      ${formatCurrency(Math.max(0, housing.homeValue - housing.mortgageBalance))}
+                      ${formatCurrency(estimatedDownsizeProceeds)}
                     </span>{' '}
-                    (current). Actual amount will depend on appreciation and mortgage paydown.
+                    would be left: home value less {SELLING_COST_RATE * 100}% selling costs, the
+                    mortgage balance and the new home. A mortgage you pay down before then leaves
+                    more.
                   </p>
                 </div>
               </div>

@@ -1,231 +1,96 @@
 'use client';
 
-import { useState, useMemo, useCallback } from 'react';
-import { Table, ArrowUpDown } from 'lucide-react';
-import { usePlanStore } from '../../store/plan-store';
 import type { YearProjection } from '../../engine/types';
+import { usePlanStore } from '../../store/plan-store';
+import { useViewStore } from '../../store/view-store';
+import { BASIS_LABEL, eventText, portfolioChange, toBasis } from './dollars';
 import { fmtFull } from './format';
 
-type DollarMode = 'nominal' | 'real';
-
-/**
- * Convert a nominal value to the display mode: real mode deflates by the
- * year's cumulative price index (today's purchasing power).
- */
-function toModeDollars(value: number, yr: YearProjection, mode: DollarMode): number {
-  return mode === 'real' ? value / yr.priceIndex : value;
-}
-
-/** Determine row color class based on portfolio change. */
-function rowColorClass(yr: YearProjection): string {
-  const delta = yr.portfolioEnd - yr.portfolioStart;
-  const pct = yr.portfolioStart > 0 ? delta / yr.portfolioStart : 0;
-  if (pct > 0.01) return 'bg-emerald-50/60';
-  if (pct < -0.01) return 'bg-red-50/60';
-  return 'bg-amber-50/40';
-}
-
-/** Build event badges from the events array. */
-function EventBadges({ events }: { events: string[] }) {
-  if (events.length === 0) return null;
-  return (
-    <div className="mt-0.5 flex flex-wrap gap-1">
-      {events.map((e, i) => (
-        <span
-          key={i}
-          className="inline-block rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium leading-tight text-blue-700"
-        >
-          {e}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Column definitions
-// ---------------------------------------------------------------------------
-
-interface Column {
-  key: string;
-  label: string;
-  shortLabel?: string;
-  getValue: (yr: YearProjection, mode: DollarMode) => string | number;
-  align?: 'left' | 'right';
-  numeric?: boolean;
-  highlight?: boolean;
-}
-
-const columns: Column[] = [
-  {
-    key: 'year',
-    label: 'Year',
-    getValue: (yr) => yr.year,
-    align: 'left',
-  },
-  {
-    key: 'age',
-    label: 'Age',
-    getValue: (yr) => yr.age,
-    align: 'left',
-  },
-  {
-    key: 'portfolio',
-    label: 'Portfolio Balance',
-    shortLabel: 'Balance',
-    getValue: (yr, mode) => fmtFull(toModeDollars(yr.portfolioEnd, yr, mode)),
-    align: 'right',
-    numeric: true,
-    highlight: true,
-  },
-  {
-    key: 'earnedIncome',
-    label: 'Earned Income',
-    shortLabel: 'Earned',
-    getValue: (yr, mode) =>
-      fmtFull(toModeDollars(yr.earnedIncome + yr.spouseEarnedIncome, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'ssIncome',
-    label: 'SS Income',
-    shortLabel: 'SS',
-    getValue: (yr, mode) =>
-      fmtFull(toModeDollars(yr.socialSecurity + yr.spouseSocialSecurity, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'totalIncome',
-    label: 'Total Income',
-    shortLabel: 'Income',
-    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalIncome, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'totalExpenses',
-    label: 'Total Expenses',
-    shortLabel: 'Expenses',
-    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalExpenses, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'totalTax',
-    label: 'Taxes',
-    getValue: (yr, mode) => fmtFull(toModeDollars(yr.totalTax, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
-  {
-    key: 'net',
-    label: 'Net Cash Flow',
-    shortLabel: 'Net',
-    getValue: (yr, mode) =>
-      fmtFull(toModeDollars(yr.totalIncome - yr.totalExpenses - yr.totalTax, yr, mode)),
-    align: 'right',
-    numeric: true,
-  },
+const COLUMNS: { label: string; amount: (yr: YearProjection) => number }[] = [
+  { label: 'Earned', amount: (yr) => yr.earnedIncome + yr.spouseEarnedIncome },
+  { label: 'Social Security', amount: (yr) => yr.socialSecurity + yr.spouseSocialSecurity },
+  { label: 'Withdrawals', amount: (yr) => yr.investmentIncome },
+  { label: 'Total Income', amount: (yr) => yr.totalIncome },
+  { label: 'Expenses', amount: (yr) => yr.totalExpenses },
+  { label: 'Taxes', amount: (yr) => yr.totalTax },
+  { label: 'Unfunded', amount: (yr) => yr.unfundedExpenses },
 ];
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
+const TH = 'px-3 py-2.5 text-xs font-semibold text-gray-700 print:px-1 print:py-1 print:text-[8px]';
+const TD = 'px-3 py-2 text-gray-800 print:px-1 print:py-0.5 print:text-[8px]';
+const AMOUNT = `${TD} whitespace-nowrap text-right font-mono text-xs tabular-nums`;
+
+/** Portfolio change since the previous year: an arrow for sight, words for screen readers. */
+function Trend({ change, balance }: { change: number; balance: number }) {
+  if (Math.abs(change) < Math.max(balance, 1) * 0.01) {
+    return <span className="inline-block w-4" />;
+  }
+  return (
+    <span className={`inline-block w-4 ${change > 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+      <span aria-hidden>{change > 0 ? '▲' : '▼'}</span>
+      <span className="sr-only">{change > 0 ? 'up' : 'down'}</span>
+    </span>
+  );
+}
 
 export default function ProjectionTable() {
   const result = usePlanStore((s) => s.result);
-  const [mode, setMode] = useState<DollarMode>('nominal');
-
-  const projections = useMemo(
-    () => result?.projections ?? [],
-    [result],
-  );
-
-  const toggleMode = useCallback(() => {
-    setMode((m) => (m === 'nominal' ? 'real' : 'nominal'));
-  }, []);
-
-  // -- Empty state --
-  if (!result) {
-    return (
-      <div className="rounded-xl border border-gray-200 bg-white p-8 text-center">
-        <Table className="mx-auto mb-3 h-12 w-12 text-gray-300" />
-        <h2 className="text-lg font-semibold text-gray-700">
-          Projection Table
-        </h2>
-        <p className="mt-1 text-sm text-gray-500">
-          Run a simulation to see your year-by-year projections.
-        </p>
-      </div>
-    );
-  }
+  const basis = useViewStore((s) => s.basis);
+  if (!result) return null;
+  const { projections } = result;
 
   return (
-    <section className="space-y-3">
-      {/* Header + Toggle */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-gray-900">
-          Year-by-Year Projections
-        </h2>
-        <button
-          onClick={toggleMode}
-          className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
-        >
-          <ArrowUpDown className="h-3.5 w-3.5" />
-          {mode === 'nominal' ? 'Nominal $' : "Real $ (today's)"}
-        </button>
-      </div>
+    <div className="space-y-3">
+      <p className="text-xs text-gray-600">
+        Amounts are in {BASIS_LABEL[basis]}, assuming average returns every year. Arrows show whether
+        the portfolio grew or shrank by more than 1% in the year.
+      </p>
 
-      {/* Scrollable table */}
-      <div className="max-h-[600px] overflow-auto rounded-xl border border-gray-200">
-        <table className="w-full min-w-[900px] text-sm">
-          <thead className="sticky top-0 z-10 bg-gray-100">
+      <div
+        role="region"
+        aria-label="Year-by-year projections"
+        tabIndex={0}
+        className="max-h-[600px] overflow-auto rounded-xl border border-gray-200 print:max-h-none print:overflow-visible print:rounded-none"
+      >
+        <table className="w-full min-w-[960px] text-sm print:min-w-0">
+          <caption className="sr-only">Year-by-year projections in {BASIS_LABEL[basis]}</caption>
+          <thead className="sticky top-0 z-10 bg-gray-100 print:static">
             <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  className={`whitespace-nowrap px-3 py-2.5 text-xs font-semibold uppercase tracking-wider ${
-                    col.align === 'right' ? 'text-right' : 'text-left'
-                  } ${col.highlight ? 'text-blue-700 bg-blue-50/50' : 'text-gray-600'}`}
-                >
-                  {col.shortLabel ?? col.label}
+              <th scope="col" className={`${TH} text-left`}>Year</th>
+              <th scope="col" className={`${TH} text-left`}>Age</th>
+              <th scope="col" className={`${TH} text-right`}>Portfolio</th>
+              {COLUMNS.map(({ label }) => (
+                <th key={label} scope="col" className={`${TH} text-right`}>
+                  {label}
                 </th>
               ))}
-              <th className="px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Events
-              </th>
+              <th scope="col" className={`${TH} text-left`}>Events</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {projections.map((yr, i) => {
-              const hasEvents = yr.events.length > 0;
+              const balance = toBasis(yr.portfolioEnd, yr.priceIndex, basis);
               return (
-                <tr
-                  key={yr.year}
-                  className={`${
-                    hasEvents
-                      ? 'border-l-4 border-l-blue-400'
-                      : i % 2 === 0
-                        ? 'bg-white'
-                        : 'bg-gray-50/50'
-                  } ${!hasEvents ? rowColorClass(yr) : ''} transition-colors hover:bg-blue-50/30`}
-                >
-                  {columns.map((col) => (
-                    <td
-                      key={col.key}
-                      className={`whitespace-nowrap px-3 py-2 tabular-nums ${
-                        col.align === 'right' ? 'text-right' : 'text-left'
-                      } ${col.numeric ? 'font-mono text-xs' : 'text-sm'} ${
-                        col.highlight ? 'font-semibold text-gray-900 bg-blue-50/30' : 'text-gray-800'
-                      }`}
-                    >
-                      {col.getValue(yr, mode)}
+                <tr key={yr.year} className="hover:bg-blue-50/30 print:break-inside-avoid">
+                  <th scope="row" className={`${TD} text-left font-normal`}>{yr.year}</th>
+                  <td className={TD}>{yr.age}</td>
+                  <td className={`${AMOUNT} font-semibold`}>
+                    <Trend change={portfolioChange(projections, i, basis)} balance={balance} />
+                    {fmtFull(balance)}
+                  </td>
+                  {COLUMNS.map(({ label, amount }) => (
+                    <td key={label} className={AMOUNT}>
+                      {fmtFull(toBasis(amount(yr), yr.priceIndex, basis))}
                     </td>
                   ))}
-                  <td className="px-3 py-2">
-                    <EventBadges events={yr.events} />
+                  <td className={`${TD} min-w-[200px] text-xs print:min-w-0`}>
+                    {yr.events.length > 0 && (
+                      <ul className="space-y-0.5">
+                        {yr.events.map((event, j) => (
+                          <li key={j}>{eventText(event, yr.priceIndex, basis)}</li>
+                        ))}
+                      </ul>
+                    )}
                   </td>
                 </tr>
               );
@@ -233,12 +98,6 @@ export default function ProjectionTable() {
           </tbody>
         </table>
       </div>
-
-      <p className="text-xs text-gray-400">
-        {mode === 'nominal'
-          ? 'Values shown in nominal (future) dollars.'
-          : "Values shown in today's purchasing power."}
-      </p>
-    </section>
+    </div>
   );
 }
