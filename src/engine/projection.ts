@@ -98,33 +98,38 @@ function getBondReturn(plan: FirePlan): number {
 // Helper: Market effect of stress events
 //
 // Events adjust the year's normal or sampled stock return instead of replacing
-// it, so crash and recovery years keep their volatility. Effects of several
-// events multiply, which makes list order irrelevant.
+// it, so crash and recovery years keep their volatility. Each event's drop and
+// recovery is followed separately and the effects multiply, which makes list
+// order irrelevant.
 // ---------------------------------------------------------------------------
 
 interface StockShock {
   /** Growth multiplier from drops without a recovery; 1 = none. */
   permanentFactor: number;
-  /** Stock level relative to where it would be without the crash; back at 1 once recovered. */
-  crashLevel: number;
+  /** Drops this year that later recover: index of the stress event and the share of stocks lost. */
+  drops: { event: number; loss: number }[];
+  /** Events in recovery this year: the share of the losses still open that comes back. */
+  recoveries: { event: number; share: number }[];
 }
 
 function getStockShock(plan: FirePlan, age: number): StockShock {
-  let permanentFactor = 1;
-  let crashLevel = 1;
-  for (const event of plan.stressEvents) {
+  const shock: StockShock = { permanentFactor: 1, drops: [], recoveries: [] };
+  plan.stressEvents.forEach((event, index) => {
     // Today's balances already reflect a crash that started before today. No
     // recovery is assumed for it, so a past event cannot improve a plan.
-    if (!event.enabled || event.startAge < plan.personal.age) continue;
-    const drop = Math.min(event.marketDropPercent, 0) / 100;
+    if (!event.enabled || event.startAge < plan.personal.age) return;
+    const loss = Math.max(-event.marketDropPercent, 0) / 100;
     const yearsSinceDrop = age - event.startAge;
-    if (event.recoveryYears <= 0) {
-      if (yearsSinceDrop === 0) permanentFactor *= 1 + drop;
-    } else if (yearsSinceDrop >= 0 && yearsSinceDrop < event.recoveryYears) {
-      crashLevel *= 1 + drop * (1 - yearsSinceDrop / event.recoveryYears);
+    if (yearsSinceDrop === 0) {
+      if (event.recoveryYears <= 0) shock.permanentFactor *= 1 - loss;
+      else shock.drops.push({ event: index, loss });
+    } else if (yearsSinceDrop > 0 && yearsSinceDrop < event.recoveryYears + 1) {
+      // An even recovery returns 1/4, 1/3, 1/2, then all of what is still open
+      const yearsLeft = event.recoveryYears - yearsSinceDrop + 1;
+      shock.recoveries.push({ event: index, share: Math.min(1 / yearsLeft, 1) });
     }
-  }
-  return { permanentFactor, crashLevel };
+  });
+  return shock;
 }
 
 // ---------------------------------------------------------------------------
@@ -884,10 +889,11 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
       }
     }
 
-    // D3: advance the cumulative price indexes. Stress events add to both rates;
-    // prices are kept from falling by half or more in one year.
+    // D3: advance the cumulative price indexes by last year's inflation, so a
+    // spike raises prices from the year after it starts. Stress events add to both
+    // rates; prices are kept from falling by half or more in one year.
     if (yearIdx > 0) {
-      const spike = getInflationSpike(activeStressEvents, age);
+      const spike = getInflationSpike(getActiveStressEvents(plan, age - 1), age - 1);
       priceIndex *= Math.max(1 + assumptions.inflationRate + spike, 0.5);
       healthcarePriceIndex *= Math.max(1 + assumptions.healthcareInflationRate + spike, 0.5);
     }
@@ -1078,11 +1084,10 @@ export function simulatePlan(
     taxableCostBasisPercent = (oldBasis + amount) / taxableBalance;
   };
 
-  // Crash losses that money still invested will regain as stocks recover.
-  // Selling gives up its share, and money invested after the crash has none, so
-  // a crash can only ever leave a portfolio smaller.
-  let recoverableLoss = 0;
-  let priorCrashLevel = 1;
+  // Crash losses still to be regained, per stress event, as a share of the
+  // invested balance. Selling gives up its part, and money invested after the
+  // crash has none, so a crash can only ever leave a portfolio smaller.
+  const openLosses = plan.stressEvents.map(() => 0);
 
   // D5: healthcare (ACA/IRMAA) income basis = PRIOR simulation year's income,
   // which is closer to IRMAA's actual 2-year MAGI lookback. Year 0 uses
@@ -1103,8 +1108,8 @@ export function simulatePlan(
     const { age, isRetired, priceIndex } = y;
 
     // Portfolio start of year
-    const portfolioStart =
-      taxableBalance + traditionalBalance + rothBalance + hsaBalance + cashBalance;
+    const investedStart = taxableBalance + traditionalBalance + rothBalance + hsaBalance;
+    const portfolioStart = investedStart + cashBalance;
 
     // ── LUMP SUMS ─────────────────────────────────────────────────────────
 
@@ -1115,7 +1120,6 @@ export function simulatePlan(
     traditionalBalance += inheritance.retirementAccountAmount;
 
     const rmd = calculateRMD(age, traditionalBalance, birthYear);
-    const investedBeforeFlows = taxableBalance + traditionalBalance + rothBalance + hsaBalance;
 
     // ── EXPENSES ──────────────────────────────────────────────────────────
 
@@ -1334,29 +1338,27 @@ export function simulatePlan(
     let investedGrowth =
       y.stockAllocation * stockGrowth + (1 - y.stockAllocation) * (1 + market.bond[yearIdx]);
 
-    // Stress events: a falling crash level is an extra loss on stocks, a rising
-    // one returns the matching share of the losses still held
-    const { crashLevel } = y.stockShock;
+    // Stress events: a drop is an extra loss on the stock share, and a recovery
+    // returns part of the losses still open. New money dilutes the open losses.
     const invested = taxableBalance + traditionalBalance + rothBalance + hsaBalance;
-    if (invested <= 0) {
-      recoverableLoss = 0;
-    } else {
-      recoverableLoss *= investedGrowth * Math.min(invested / investedBeforeFlows, 1);
-      if (crashLevel < priorCrashLevel) {
-        const loss = y.stockAllocation * stockGrowth * (1 - crashLevel / priorCrashLevel);
-        recoverableLoss += invested * loss;
-        investedGrowth -= loss;
-      } else if (crashLevel > priorCrashLevel) {
-        const remaining = recoverableLoss * ((1 - crashLevel) / (1 - priorCrashLevel));
-        investedGrowth += (recoverableLoss - remaining) / invested;
-        recoverableLoss = remaining;
-      }
+    if (invested > investedStart) {
+      for (let i = 0; i < openLosses.length; i++) openLosses[i] *= investedStart / invested;
     }
-    priorCrashLevel = crashLevel;
+    const stockShare = investedGrowth > 0 ? (y.stockAllocation * stockGrowth) / investedGrowth : 0;
+    for (const { event, share } of y.stockShock.recoveries) {
+      const regained = 1 + openLosses[event] * share;
+      investedGrowth *= regained;
+      openLosses[event] *= (1 - share) / regained;
+    }
+    for (const { event, loss } of y.stockShock.drops) {
+      const kept = 1 - stockShare * loss;
+      investedGrowth *= kept;
+      openLosses[event] = kept > 0 ? 1 / kept - 1 : 0;
+    }
 
-    // Cost basis stays in dollars, so growth shrinks its share of the account
-    taxableCostBasisPercent =
-      investedGrowth > 0 ? Math.min(taxableCostBasisPercent / investedGrowth, 1) : 1;
+    // Cost basis stays in dollars, so growth shrinks its share of the account.
+    // After losses the share is above 1: later growth is untaxed up to the basis.
+    taxableCostBasisPercent = investedGrowth > 0 ? taxableCostBasisPercent / investedGrowth : 1;
 
     const portfolioBeforeGrowth = invested + cashBalance;
     taxableBalance *= investedGrowth;

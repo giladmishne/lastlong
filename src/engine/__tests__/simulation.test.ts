@@ -119,6 +119,36 @@ describe('properties of the simulation', { timeout: 60_000 }, () => {
     });
   }
 
+  it('a second, overlapping crash never raises success or the median', () => {
+    const plan = makePlan((p) => {
+      clearAssets(p);
+      p.income.earnedIncome = 350_000;
+      p.assets.annualRothContribution = 100_000;
+      p.assumptions.monteCarloTrials = 200;
+      p.expenses.retirementSpendingPercent = 140;
+    });
+    const run = (stressEvents: StressEvent[]) => {
+      const { successRate: success, percentilePortfolios } = runPlanMonteCarlo(
+        buildSchedule({ ...plan, stressEvents }),
+      );
+      return { success, median: percentilePortfolios[19].p50 }; // the last working year
+    };
+    for (const [firstAge, firstDrop, firstRecovery] of [[42, -10, 5], [45, -40, 4], [50, -55, 10]]) {
+      const first = crash({
+        id: 'first', startAge: firstAge, marketDropPercent: firstDrop, recoveryYears: firstRecovery,
+      });
+      const alone = run([first]);
+      for (const startAge of [firstAge - 2, firstAge, firstAge + 1, firstAge + 3]) {
+        for (const recoveryYears of [2, 5, 10]) {
+          const both = run([first, crash({ id: 'second', startAge, recoveryYears })]);
+          const label = `${firstDrop}% at ${firstAge}, then -40% at ${startAge} over ${recoveryYears}`;
+          expect(both.success, label).toBeLessThanOrEqual(alone.success);
+          expect(both.median, label).toBeLessThanOrEqual(alone.median);
+        }
+      }
+    }
+  });
+
   it.each(Object.keys(PLANS))('more savings never lower success: %s', (name) => {
     for (const withdrawalStrategy of ['constant', 'percentOfPortfolio', 'vpw'] as const) {
       const plan = structuredClone(PLANS[name]);
@@ -223,18 +253,62 @@ describe('stress events', () => {
     expectPath(growthPath([crash({ startAge: 64 })], [0, 0, 0]), [1, 1, 1]);
   });
 
-  it('adds the inflation spike to both inflation rates, for at most five years', () => {
+  it.each([40, 50])('adds a spike from age %i to both inflation rates for at most five years', (startAge) => {
     const plan = makePlan((p) => {
-      p.stressEvents = [crash({ startAge: 50, inflationSpike: 0.06, recoveryYears: 10 })];
+      p.stressEvents = [crash({ startAge, inflationSpike: 0.06, recoveryYears: 10 })];
     });
-    const byAge = new Map(buildSchedule(plan).years.map((y) => [y.age, y]));
-    for (let age = 41; age <= 60; age++) {
-      const spike = age >= 50 && age < 55 ? 0.06 : 0;
-      const now = byAge.get(age)!;
-      const before = byAge.get(age - 1)!;
-      expect(now.priceIndex / before.priceIndex).toBeCloseTo(1.03 + spike, 10);
-      expect(now.healthcarePriceIndex / before.healthcarePriceIndex).toBeCloseTo(1.055 + spike, 10);
-    }
+    const { years } = buildSchedule(plan);
+    years.slice(0, 20).forEach((y, i) => {
+      const spike = y.age >= startAge && y.age < startAge + 5 ? 0.06 : 0;
+      const next = years[i + 1];
+      expect(next.priceIndex / y.priceIndex).toBeCloseTo(1.03 + spike, 10);
+      expect(next.healthcarePriceIndex / y.healthcarePriceIndex).toBeCloseTo(1.055 + spike, 10);
+    });
+  });
+
+  it('applies a one-year spike that starts now', () => {
+    const plan = makePlan((p) => {
+      p.stressEvents = [crash({ startAge: 40, inflationSpike: 0.06, recoveryYears: 0 })];
+    });
+    const { years } = buildSchedule(plan);
+    expect(years[1].priceIndex).toBeCloseTo(1.09, 10);
+    expect(years[2].priceIndex).toBeCloseTo(1.09 * 1.03, 10);
+  });
+
+  it('gives money invested after a crash none of an overlapping recovery', () => {
+    // $100k a year into stocks that return 0%. A -40% crash now loses 40% of the
+    // first $100k; everything else is bought at the bottom or recovers in full.
+    const endAfterSixYears = (events: StressEvent[]) => {
+      const plan = makePlan((p) => {
+        clearAssets(p);
+        p.assets.annualRothContribution = 100_000;
+        p.income.earnedIncome = 400_000;
+        p.assumptions.stockAllocation = 1;
+        p.stressEvents = events;
+      });
+      const portfolioByYear = new Float64Array(56);
+      const flat = Array(56).fill(0);
+      simulatePlan(buildSchedule(plan), { stock: flat, bond: flat }, [], { portfolioByYear });
+      return portfolioByYear[5];
+    };
+    const later = crash({ id: 'later', startAge: 42, marketDropPercent: -10, recoveryYears: 5 });
+    const now = crash({ id: 'now', startAge: 40, marketDropPercent: -40, recoveryYears: 5 });
+    expect(endAfterSixYears([later, now])).toBeLessThan(endAfterSixYears([later]));
+    expect(endAfterSixYears([now])).toBeLessThan(endAfterSixYears([]));
+  });
+
+  it('does not tax the rebound of a taxable account back to what was paid for it', () => {
+    const plan = makePlan((p) => {
+      retire(p, 66);
+      p.assets.taxableBrokerage = 2_000_000;
+      p.assets.taxableCostBasisPercent = 1;
+      p.assumptions.stockAllocation = 1;
+      p.assumptions.nominalReturnRate = 0;
+      p.assumptions.simulationMethod = 'fixed';
+      p.stressEvents = [crash()];
+    });
+    const { projections } = runFullSimulation(plan);
+    expect(projections.every((p) => p.longTermCapitalGains === 0)).toBe(true);
   });
 });
 
@@ -357,13 +431,15 @@ describe('plan ages that are already in the past', () => {
         extraExpenseAnnual: 10_000, extraExpenseDurationYears: 2, inflationSpike: 0.02,
       })];
     });
-    // Income loss covers 58-60, extra costs 58-59, inflation 58-62
+    // Income loss covers 58-60, extra costs 58-59, inflation 58-62 (prices up to 63)
     expect(years[0].income.primary).toBe(75_000);
     expect(years[1].income.primary).toBeCloseTo(154_500, 6);
     expect(years[0].stressEventCosts).toBe(0);
-    expect(years[2].priceIndex).toBeCloseTo(1.05 ** 2, 10);
-    expect(years[3].priceIndex).toBeCloseTo(1.05 ** 2 * 1.03, 10);
-    for (const y of years) expect(y.stockShock).toEqual({ permanentFactor: 1, crashLevel: 1 });
+    expect(years[3].priceIndex).toBeCloseTo(1.05 ** 3, 10);
+    expect(years[4].priceIndex).toBeCloseTo(1.05 ** 3 * 1.03, 10);
+    for (const y of years) {
+      expect(y.stockShock).toEqual({ permanentFactor: 1, drops: [], recoveries: [] });
+    }
   });
 
   it('counts retirement and the glide path from the stored retirement age', () => {
