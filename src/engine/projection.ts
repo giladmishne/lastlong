@@ -385,8 +385,12 @@ function calculateHousingCosts(
 
   if (!housing.ownsHome) return { total: 0, events };
 
-  // Check for downsizing
-  const hasDownsized = housing.planToDownsize && age >= housing.downsizeAge;
+  // Check for downsizing. A move dated before today is already part of the
+  // entered home value.
+  const hasDownsized =
+    housing.planToDownsize &&
+    housing.downsizeAge >= plan.personal.age &&
+    age >= housing.downsizeAge;
 
   if (housing.planToDownsize && age === housing.downsizeAge) {
     events.push(
@@ -583,7 +587,10 @@ function getEarnedIncome(
   // Check for planned income changes
   let baseIncome = plan.income.earnedIncome;
   let incomeChangeAge: number | null = null; // track when income last changed
-  const sortedChanges = [...plan.income.incomeChanges].sort((a, b) => a.age - b.age);
+  // Changes dated before today are already part of the entered income
+  const sortedChanges = plan.income.incomeChanges
+    .filter((change) => change.age >= plan.personal.age)
+    .sort((a, b) => a.age - b.age);
   for (const change of sortedChanges) {
     if (age >= change.age) {
       baseIncome = change.newIncome;

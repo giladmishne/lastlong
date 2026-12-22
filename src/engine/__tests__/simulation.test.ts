@@ -316,3 +316,65 @@ describe('funding', () => {
     expect(runFullSimulation(plan).fireAge).toBe(66);
   });
 });
+
+describe('plan ages that are already in the past', () => {
+  function scheduleFor(change: (plan: FirePlan) => void) {
+    return buildSchedule(makePlan((plan) => {
+      plan.personal.age = 60;
+      plan.assumptions.targetRetirementAge = 65;
+      change(plan);
+    })).years;
+  }
+
+  it('ignores a past income change but applies one dated today', () => {
+    const incomes = (age: number) =>
+      scheduleFor((plan) => {
+        plan.income.incomeChanges = [{ age, newIncome: 50_000, description: 'New job' }];
+      }).slice(0, 2).map((y) => y.income.primary);
+    expect(incomes(55)).toEqual([150_000, 150_000 * 1.03]);
+    expect(incomes(60)).toEqual([50_000, 50_000 * 1.03]);
+  });
+
+  it('treats a past downsize as done: no proceeds and the entered home value', () => {
+    const downsizeAt = (age: number) => (plan: FirePlan) => {
+      plan.housing.planToDownsize = true;
+      plan.housing.downsizeAge = age;
+      plan.housing.downsizeProceedsNet = 200_000;
+    };
+    // 1.2% tax on the $500k home (or $300k after moving), $2k insurance, $8k upkeep
+    const past = scheduleFor(downsizeAt(58));
+    expect(past[0].housing).toBeCloseTo(16_000, 6);
+    expect(past.every((y) => y.downsizeProceeds === 0)).toBe(true);
+    const today = scheduleFor(downsizeAt(60));
+    expect(today[0].housing).toBeCloseTo(13_600, 6);
+    expect(today[0].downsizeProceeds).toBe(200_000);
+  });
+
+  it('keeps only the open part of a past stress event, without a market rebound', () => {
+    const years = scheduleFor((plan) => {
+      plan.stressEvents = [crash({
+        startAge: 58, recoveryYears: 5, incomeLossPercent: -50, incomeLossDurationYears: 3,
+        extraExpenseAnnual: 10_000, extraExpenseDurationYears: 2, inflationSpike: 0.02,
+      })];
+    });
+    // Income loss covers 58-60, extra costs 58-59, inflation 58-62
+    expect(years[0].income.primary).toBe(75_000);
+    expect(years[1].income.primary).toBeCloseTo(154_500, 6);
+    expect(years[0].stressEventCosts).toBe(0);
+    expect(years[2].priceIndex).toBeCloseTo(1.05 ** 2, 10);
+    expect(years[3].priceIndex).toBeCloseTo(1.05 ** 2 * 1.03, 10);
+    for (const y of years) expect(y.stockShock).toEqual({ permanentFactor: 1, crashLevel: 1 });
+  });
+
+  it('counts retirement and the glide path from the stored retirement age', () => {
+    const years = scheduleFor((plan) => {
+      plan.assumptions.targetRetirementAge = 50;
+      plan.assumptions.useGlidePath = true; // 75% to 50% stocks over 20 years
+    });
+    expect(years[0].isRetired).toBe(true);
+    expect(years[0].income.primary).toBe(0);
+    expect(years[0].stockAllocation).toBeCloseTo(0.625, 10);
+    expect(years[10].stockAllocation).toBeCloseTo(0.5, 10);
+    expect(years.flatMap((y) => y.events).filter((e) => e.includes('retired'))).toEqual([]);
+  });
+});
