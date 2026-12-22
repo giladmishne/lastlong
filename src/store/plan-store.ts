@@ -68,6 +68,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** Events may lie in the past: they stay at their stored age rather than moving to today. */
+function clampEventAge(age: number): number {
+  return clamp(age, 0, 120);
+}
+
 /**
  * Build a complete FirePlan from possibly-partial or older-schema parsed
  * JSON (e.g. old share URLs): each section is merged over the defaults so
@@ -100,7 +105,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   ] as const) {
     housing[key] = Math.max(housing[key], 0);
   }
-  housing.downsizeAge = clamp(housing.downsizeAge, personal.age, 120);
+  housing.downsizeAge = clampEventAge(housing.downsizeAge);
   // monthlyMortgagePayment is derived; recompute rather than trusting the JSON
   housing.monthlyMortgagePayment = computeMonthlyPayment(
     housing.mortgageBalance,
@@ -153,7 +158,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   assumptions.stockAllocation = clamp(assumptions.stockAllocation, 0, 1);
   assumptions.glidePathEndStocks = clamp(assumptions.glidePathEndStocks, 0, 1);
   assumptions.glidePathYears = clamp(assumptions.glidePathYears, 1, 100);
-  assumptions.targetRetirementAge = clamp(assumptions.targetRetirementAge, personal.age, 100);
+  assumptions.targetRetirementAge = clamp(assumptions.targetRetirementAge, 18, 100);
   assumptions.monteCarloTrials = clamp(Math.round(assumptions.monteCarloTrials), 1, 100_000);
   assumptions.withdrawalRate = clamp(assumptions.withdrawalRate, 0, 1);
   assumptions.socialSecurityReduction = clamp(assumptions.socialSecurityReduction, 0, 1);
@@ -192,7 +197,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
       income.spouseRetirementAge =
         income.spouseRetirementAge === null
           ? null
-          : clamp(income.spouseRetirementAge, personal.spouseAge ?? 18, 100);
+          : clamp(income.spouseRetirementAge, 18, 100);
       income.estimatedSSBenefit =
         income.estimatedSSBenefit === null ? null : Math.max(income.estimatedSSBenefit, 0);
       income.spouseSSBenefit =
@@ -212,7 +217,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           { age: personal.age, newIncome: 0, description: '' },
           change,
         );
-        normalized.age = clamp(normalized.age, personal.age, 120);
+        normalized.age = clampEventAge(normalized.age);
         normalized.newIncome = Math.max(normalized.newIncome, 0);
         return normalized;
       });
@@ -243,9 +248,9 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
             expense,
           );
           normalized.amount = Math.max(normalized.amount, 0);
-          normalized.age = clamp(normalized.age, personal.age, 120);
-          if (normalized.recurringEndAge !== undefined) {
-            normalized.recurringEndAge = clamp(normalized.recurringEndAge, normalized.age, 120);
+          normalized.age = clampEventAge(normalized.age);
+          if (typeof expense.recurringEndAge === 'number' && Number.isFinite(expense.recurringEndAge)) {
+            normalized.recurringEndAge = clamp(expense.recurringEndAge, normalized.age, 120);
           }
           return normalized;
         })
@@ -261,7 +266,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
             inheritance,
           );
           normalized.amount = Math.max(normalized.amount, 0);
-          normalized.expectedAge = clamp(normalized.expectedAge, personal.age, 120);
+          normalized.expectedAge = clampEventAge(normalized.expectedAge);
           normalized.probability = clamp(normalized.probability, 0, 1);
           if (normalized.isRetirementAccount) normalized.taxable = false;
           return normalized;
@@ -289,7 +294,8 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           );
           normalized.inflationSpike = clamp(normalized.inflationSpike, -0.99, 1);
           normalized.recoveryYears = clamp(Math.round(normalized.recoveryYears), 0, 100);
-          normalized.startAge = clamp(normalized.startAge, personal.age, 120);
+          normalized.startAge = clampEventAge(normalized.startAge);
+          if (typeof event.presetKey === 'string') normalized.presetKey = event.presetKey;
           return normalized;
         })
       : defaults.stressEvents,
