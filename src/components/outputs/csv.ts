@@ -1,6 +1,6 @@
 import type { YearProjection } from '../../engine/types';
 import type { DollarBasis } from '../../store/view-store';
-import { BASIS_LABEL, eventText, toBasis } from './dollars';
+import { BASIS_LABEL, eventText, startBalance, toBasis } from './dollars';
 
 /**
  * Quote text where CSV needs it. Text a spreadsheet would run as a formula
@@ -47,8 +47,8 @@ const OTHER: AmountColumn[] = [
   ['Education Paid from 529', (yr) => yr.childEducation - yr.educationFromPocket],
 ];
 
+/** Changes between the opening and closing balance. */
 const PORTFOLIO: AmountColumn[] = [
-  ['Portfolio at Start', (yr) => yr.portfolioStart],
   ['Growth', (yr) => yr.portfolioGrowth],
   ['Contributions', (yr) => yr.portfolioContributions],
   ['Lump Sums Added', (yr) => yr.lumpSumAdditions],
@@ -73,18 +73,24 @@ export function buildProjectionCsv(projections: YearProjection[], basis: DollarB
     'Total Tax',
     'Effective Tax Rate',
     ...headers(OTHER),
+    'Portfolio at Start',
+    'Lost to Inflation',
     ...headers(PORTFOLIO),
     'Portfolio at End',
     'Events',
   ];
 
-  const rows = projections.map((yr) => {
+  const rows = projections.map((yr, i) => {
     const amounts = (columns: AmountColumn[]) =>
       columns.map(([, amount]) => Math.round(toBasis(amount(yr), yr.priceIndex, basis)) || 0);
     const withTotal = (columns: AmountColumn[]) => {
       const values = amounts(columns);
       return [...values, values.reduce((sum, value) => sum + value, 0)];
     };
+    // In today's dollars, the opening balance buys less by the end of the year
+    const start = Math.round(startBalance(projections, i, basis));
+    const inflationLoss = Math.round(toBasis(yr.portfolioStart, yr.priceIndex, basis)) - start;
+    const changes = amounts(PORTFOLIO);
     return [
       yr.year,
       yr.age,
@@ -96,7 +102,10 @@ export function buildProjectionCsv(projections: YearProjection[], basis: DollarB
       ...withTotal(TAXES),
       `${(yr.effectiveTaxRate * 100).toFixed(1)}%`,
       ...amounts(OTHER),
-      ...withTotal(PORTFOLIO),
+      start,
+      inflationLoss,
+      ...changes,
+      changes.reduce((sum, value) => sum + value, start + inflationLoss),
       yr.events.map((event) => eventText(event, yr.priceIndex, basis)).join('; '),
     ];
   });

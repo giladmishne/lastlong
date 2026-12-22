@@ -1,7 +1,9 @@
 import type { FirePlan, SimulationResult, YearProjection } from '../../engine/types';
 import { getAgeAdjustmentFactor } from '../../engine/social-security';
+import { fmtPct } from './format';
 import { isHealthcare } from './living-spending';
 import { firstUnfundedYear } from './outcome';
+import { BOND_RETURN, CONSERVATIVE_BOND_RETURN } from './plan-facts';
 
 /** Trials per what-if run; enough to compare plans, and quick to run. */
 const SCENARIO_TRIALS = 2_000;
@@ -53,59 +55,55 @@ export function summarizeOutcome(result: SimulationResult): ScenarioOutcome {
 // Retirement timing
 // ---------------------------------------------------------------------------
 
-/** Who still has working years ahead, and when each is set to stop. */
-function workers(plan: FirePlan) {
-  const { personal, income, assumptions } = plan;
-  const spouseRetirementAge = income.spouseRetirementAge ?? assumptions.targetRetirementAge;
-  const primaryEarns =
-    income.earnedIncome > 0 || income.incomeChanges.some((change) => change.newIncome > 0);
+/** The household's earners, and when each is set to stop. */
+function earners({ personal, income, assumptions }: FirePlan) {
   return {
-    primary: primaryEarns && assumptions.targetRetirementAge > personal.age,
-    spouse:
-      personal.spouseAge !== null &&
-      income.spouseEarnedIncome > 0 &&
-      spouseRetirementAge > personal.spouseAge,
-    spouseRetirementAge,
+    primary:
+      income.earnedIncome > 0 || income.incomeChanges.some((change) => change.newIncome > 0),
+    spouse: personal.spouseAge !== null && income.spouseEarnedIncome > 0,
+    primaryRetires: assumptions.targetRetirementAge,
+    spouseRetires: income.spouseRetirementAge ?? assumptions.targetRetirementAge,
   };
 }
 
-/** Move retirement for everyone still working; null when the new age makes no sense. */
+/**
+ * Move retirement for each earner who hasn't retired yet (this year still
+ * counts) and whose new age is neither in the past nor beyond their lifetime.
+ */
 function shiftRetirement(plan: FirePlan, years: number): Scenario | null {
   const { personal, income, assumptions } = plan;
-  const { primary, spouse, spouseRetirementAge } = workers(plan);
-  if (!primary && !spouse) return null;
+  const { primary, spouse, primaryRetires, spouseRetires } = earners(plan);
+  const canShift = (retires: number, age: number, lifeExpectancy: number) =>
+    retires >= age && retires + years >= age && retires + years < Math.min(lifeExpectancy, 100);
 
-  const primaryAge = assumptions.targetRetirementAge + years;
-  const spouseAge = spouseRetirementAge + years;
-  if (primary && (primaryAge < personal.age || primaryAge >= Math.min(personal.lifeExpectancy, 100))) {
-    return null;
-  }
-  if (
-    spouse &&
-    (spouseAge < personal.spouseAge! ||
-      spouseAge >= Math.min(personal.spouseLifeExpectancy ?? 100, 100))
-  ) {
-    return null;
-  }
+  const primaryAge = primaryRetires + years;
+  const spouseAge = spouseRetires + years;
+  const shiftPrimary = primary && canShift(primaryRetires, personal.age, personal.lifeExpectancy);
+  const shiftSpouse =
+    spouse && canShift(spouseRetires, personal.spouseAge!, personal.spouseLifeExpectancy ?? 100);
+  if (!shiftPrimary && !shiftSpouse) return null;
 
   const change = `${Math.abs(years)} years ${years > 0 ? 'later' : 'earlier'}`;
   return {
     id: `retire${years}`,
     kind: years > 0 ? 'retireLater' : 'retireEarlier',
     label:
-      primary && spouse
+      shiftPrimary && shiftSpouse
         ? `Both retire ${change}`
-        : primary
+        : shiftPrimary
           ? `Retire ${change}`
           : `Spouse retires ${change}`,
     detail:
-      primary && spouse
+      shiftPrimary && shiftSpouse
         ? `you at ${primaryAge}, spouse at ${spouseAge}`
-        : `at ${primary ? primaryAge : spouseAge}`,
+        : `at ${shiftPrimary ? primaryAge : spouseAge}`,
     plan: {
       ...plan,
-      income: spouse ? { ...income, spouseRetirementAge: spouseAge } : income,
-      assumptions: primary ? { ...assumptions, targetRetirementAge: primaryAge } : assumptions,
+      // Always explicit for an earning spouse, whose age would otherwise follow the primary's
+      income: spouse
+        ? { ...income, spouseRetirementAge: shiftSpouse ? spouseAge : spouseRetires }
+        : income,
+      assumptions: shiftPrimary ? { ...assumptions, targetRetirementAge: primaryAge } : assumptions,
     },
   };
 }
@@ -115,11 +113,13 @@ function shiftRetirement(plan: FirePlan, years: number): Scenario | null {
 // ---------------------------------------------------------------------------
 
 function scaleSpending(plan: FirePlan, factor: number): Scenario | null {
-  const { expenses, assumptions } = plan;
+  const { personal, expenses, assumptions } = plan;
   const strategy = assumptions.withdrawalStrategy;
-  const { primary, spouse } = workers(plan);
+  const { primary, spouse, primaryRetires, spouseRetires } = earners(plan);
+  const working =
+    (primary && primaryRetires > personal.age) || (spouse && spouseRetires > personal.spouseAge!);
   // VPW sets retirement spending from the balance, so only working years can change
-  if (strategy === 'vpw' && !primary && !spouse) return null;
+  if (strategy === 'vpw' && !working) return null;
 
   const categories = expenses.categories.map((category) =>
     isHealthcare(category) ? category : { ...category, annual: category.annual * factor },
@@ -167,16 +167,43 @@ function benefitAt70(monthly: number | null, claimingAge: number, age: number): 
   );
 }
 
+/**
+ * Whether someone has a benefit from their own work, entered or estimated. A
+ * spousal top-up doesn't grow after full retirement age, so waiting for it
+ * only loses money.
+ */
+function hasOwnBenefit(
+  entered: number | null,
+  earnings: number,
+  pastEarnings: number | null,
+  yearsWorked: number | null,
+): boolean {
+  if (entered !== null) return entered > 0;
+  return earnings > 0 || ((pastEarnings ?? 0) > 0 && yearsWorked !== 0);
+}
+
 function claimAt70(plan: FirePlan): Scenario | null {
   const { personal, income } = plan;
   const spouseClaimingAge = income.spouseSocialSecurityAge ?? 67;
   // Only for people who haven't claimed yet and are expected to live past 70
   const primary =
+    hasOwnBenefit(
+      income.estimatedSSBenefit,
+      income.earnedIncome,
+      income.averagePastEarnings,
+      income.yearsWorked,
+    ) &&
     income.socialSecurityAge < 70 &&
     personal.age < income.socialSecurityAge &&
     personal.lifeExpectancy > 70;
   const spouse =
     personal.spouseAge !== null &&
+    hasOwnBenefit(
+      income.spouseSSBenefit,
+      income.spouseEarnedIncome,
+      income.spouseAveragePastEarnings,
+      income.spouseYearsWorked,
+    ) &&
     spouseClaimingAge < 70 &&
     personal.spouseAge < spouseClaimingAge &&
     (personal.spouseLifeExpectancy ?? 100) > 70;
@@ -223,12 +250,14 @@ function claimAt70(plan: FirePlan): Scenario | null {
 function conservativeReturns(plan: FirePlan): Scenario | null {
   const { assumptions } = plan;
   if (assumptions.useConservativeReturns) return null;
-  const pct = (rate: number) => `${parseFloat((rate * 100).toFixed(2))}%`;
+  const pct = (rate: number) => fmtPct(rate, 2, true);
   return {
     id: 'conservativeReturns',
     kind: 'conservativeReturns',
     label: 'Lower investment returns',
-    detail: `stocks return ${pct(assumptions.conservativeReturnRate)} a year, not ${pct(assumptions.nominalReturnRate)}`,
+    detail:
+      `stocks return ${pct(assumptions.conservativeReturnRate)} a year instead of ${pct(assumptions.nominalReturnRate)}, ` +
+      `bonds ${pct(CONSERVATIVE_BOND_RETURN)} instead of ${pct(BOND_RETURN)}`,
     plan: { ...plan, assumptions: { ...assumptions, useConservativeReturns: true } },
   };
 }

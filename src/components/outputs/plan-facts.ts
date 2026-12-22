@@ -20,6 +20,10 @@ const STRATEGY_LABELS: Record<FirePlan['assumptions']['withdrawalStrategy'], str
   vpw: 'Variable Percentage Withdrawal',
 };
 
+/** The engine's bond returns, which are not settings (see projection.ts). */
+export const BOND_RETURN = 0.04;
+export const CONSERVATIVE_BOND_RETURN = 0.03;
+
 const pct = (rate: number) => fmtPct(rate, 2, true);
 const perYear = (amount: number) => `${fmtFull(amount)}/yr`;
 
@@ -206,6 +210,12 @@ export function describePlan(plan: FirePlan): FactSection[] {
         assumptions.useConservativeReturns
           ? `${pct(assumptions.conservativeReturnRate)} (conservative setting)`
           : pct(assumptions.nominalReturnRate),
+      ],
+      [
+        'Bond Return',
+        assumptions.useConservativeReturns
+          ? `${pct(CONSERVATIVE_BOND_RETURN)} (conservative setting)`
+          : pct(BOND_RETURN),
       ],
       ['Inflation', pct(assumptions.inflationRate)],
       ['Healthcare Inflation', pct(assumptions.healthcareInflationRate)],

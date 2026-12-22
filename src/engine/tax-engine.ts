@@ -27,8 +27,8 @@ import type { FilingStatus, TaxBracket } from '@/data/tax-brackets';
 // is deflated by priceLevel, taxed against the tables, and the resulting tax
 // re-inflated to nominal. Exceptions fixed in NOMINAL dollars by law (applied
 // against nominal income, no indexing): SS-benefit taxation thresholds, NIIT
-// thresholds, the Additional Medicare Tax threshold, and the child tax credit
-// phase-out threshold.
+// thresholds, the Additional Medicare Tax threshold, and the child tax credit's
+// phase-out and refundable-earnings thresholds.
 // ---------------------------------------------------------------------------
 
 function roundToCents(amount: number): number {
@@ -163,8 +163,9 @@ export function calculateFICA(
 // ---------------------------------------------------------------------------
 // Child Tax Credit
 //
-// Treated as nonrefundable: the refundable part needs earned income and only
-// matters at wages too low to owe income tax.
+// The credit first offsets income tax. What is left is refunded up to a limit
+// that depends on earned income, so retirees without wages get no refund. The
+// alternative refund formula for three or more children is not modeled.
 // ---------------------------------------------------------------------------
 
 function getChildTaxCredit(
@@ -179,12 +180,28 @@ function getChildTaxCredit(
   return Math.max(childrenUnder17 * CHILD_TAX_CREDIT.perChild * priceLevel - phaseout, 0);
 }
 
+/** The part of the credit left after income tax that is paid out as a refund. */
+function getChildTaxCreditRefund(
+  unusedCredit: number,
+  childrenUnder17: number,
+  earnedIncome: number,
+  priceLevel: number,
+): number {
+  if (unusedCredit <= 0) return 0;
+  return Math.min(
+    unusedCredit,
+    childrenUnder17 * CHILD_TAX_CREDIT.refundablePerChild * priceLevel,
+    Math.max(earnedIncome - CHILD_TAX_CREDIT.refundableEarningsThreshold, 0) *
+      CHILD_TAX_CREDIT.refundableRate,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Main Tax Calculation
 // ---------------------------------------------------------------------------
 
 export interface TaxBreakdown {
-  /** Income tax on ordinary income, after the child tax credit. */
+  /** Income tax on ordinary income, after the child tax credit. Negative when part of it is refunded. */
   federal: number;
   state: number;
   fica: number;
@@ -285,13 +302,9 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
     (spouseWagesAreSelfEmployment ? getWorkerPayrollTax(spouseWages, true, priceLevel) / 2 : 0);
 
   const retirementIncome = otherOrdinaryIncome + traditionalWithdrawal;
-  const nonRetirementIncome =
-    wages +
-    spouseWages -
-    deductibleContributions -
-    selfEmploymentDeduction +
-    interestIncome +
-    nonRetirementOrdinaryIncome;
+  const earnedIncome =
+    wages + spouseWages - deductibleContributions - selfEmploymentDeduction;
+  const nonRetirementIncome = earnedIncome + interestIncome + nonRetirementOrdinaryIncome;
   const preferentialIncome = ltcg + qualifiedDividends;
 
   // Social Security taxation: thresholds are fixed in nominal dollars by law,
@@ -322,9 +335,15 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
       filingStatus,
     ) * priceLevel;
 
-  // 4. The child tax credit offsets both parts of the income tax
+  // 4. The child tax credit offsets both parts of the income tax, then is partly refunded
   const childTaxCredit = getChildTaxCredit(childrenUnder17, agi, filingStatus, priceLevel);
-  const federal = Math.max(federalIncomeTax - childTaxCredit, 0);
+  const childTaxCreditRefund = getChildTaxCreditRefund(
+    childTaxCredit - federalIncomeTax - capitalGainsTax,
+    childrenUnder17,
+    earnedIncome,
+    priceLevel,
+  );
+  const federal = Math.max(federalIncomeTax - childTaxCredit, 0) - childTaxCreditRefund;
   const capitalGains = Math.max(
     capitalGainsTax - Math.max(childTaxCredit - federalIncomeTax, 0),
     0,

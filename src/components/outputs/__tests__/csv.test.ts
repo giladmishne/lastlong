@@ -63,6 +63,14 @@ describe('buildProjectionCsv', () => {
       );
       expect(value('Total Tax')).toBe(sum('Federal Tax', 'State Tax', 'Payroll Tax', 'Capital Gains Tax'));
 
+      expect(value('Portfolio at End')).toBe(
+        sum('Portfolio at Start', 'Lost to Inflation', 'Growth', 'Contributions', 'Lump Sums Added', 'Withdrawn'),
+      );
+      // Each year opens with the balance the previous one closed with
+      if (i > 0) {
+        expect(Math.abs(value('Portfolio at Start') - rows[i - 1]('Portfolio at End'))).toBeLessThan(8);
+      }
+
       // The summed totals are also the engine's own, give or take rounding, so
       // a cost or income the engine adds without a column here fails the test
       expect(Math.abs(value('Total Income') - toBasis(yr.totalIncome))).toBeLessThan(8);

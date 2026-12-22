@@ -77,4 +77,11 @@ describe('Medicare', () => {
     expect(singleCost(70, 50_000, { irmaaIncome: 112_000 })).toBe(base);
     expect(singleCost(70, 50_000, { irmaaIncome: 112_001 }) - base).toBeCloseTo(99.1 * 12, 6);
   });
+
+  it('starts the top IRMAA tier at exactly $500,000', () => {
+    // $460.60 + $88.30 a month below it, $502.40 + $96.40 from it
+    const base = singleCost(70, 50_000);
+    expect(singleCost(70, 50_000, { irmaaIncome: 499_999 }) - base).toBeCloseTo(548.9 * 12, 6);
+    expect(singleCost(70, 50_000, { irmaaIncome: 500_000 }) - base).toBeCloseTo(598.8 * 12, 6);
+  });
 });

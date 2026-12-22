@@ -112,6 +112,11 @@ export const CAPITAL_GAINS_BRACKETS: Record<FilingStatus, TaxBracket[]> = {
 
 export const CHILD_TAX_CREDIT = {
   perChild: 2300, // child under 17
+  // Refundable part (IRC 24(d)): up to this much per child, limited to 15% of
+  // earned income above a threshold fixed in nominal dollars by law
+  refundablePerChild: 1800,
+  refundableRate: 0.15,
+  refundableEarningsThreshold: 2500,
   // Phase-out threshold, fixed in nominal dollars by law: the credit falls $50
   // for each $1,000 (or part of it) of MAGI above it
   phaseoutThreshold: {

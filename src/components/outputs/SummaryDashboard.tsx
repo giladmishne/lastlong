@@ -6,7 +6,7 @@ import type { FirePlan, SimulationResult } from '../../engine/types';
 import { usePlanStore } from '../../store/plan-store';
 import { useViewStore } from '../../store/view-store';
 import { buildAdvice } from './advice';
-import { BASIS_LABEL, endingToBasis, toBasis } from './dollars';
+import { BASIS_LABEL, endingToBasis, startBalance, toBasis } from './dollars';
 import { fmtChance, fmtCompact, fmtFull } from './format';
 import {
   ageLabel,
@@ -127,20 +127,23 @@ export default function SummaryDashboard() {
 
   const { projections } = result;
   const last = projections[projections.length - 1];
-  const retirementYear = projections.find((yr) => yr.isRetired);
-  const inRetirement = (amount: number) =>
-    retirementYear ? toBasis(amount, retirementYear.priceIndex, basis) : null;
+  const retirementIndex = projections.findIndex((yr) => yr.isRetired);
+  const retirementYear = retirementIndex >= 0 ? projections[retirementIndex] : null;
 
   const currentPortfolio = projections[0].portfolioStart;
-  const portfolioAtRetirement = inRetirement(retirementYear?.portfolioStart ?? 0);
-  const retirementIncome = inRetirement(
-    retirementYear
-      ? retirementYear.socialSecurity +
+  const portfolioAtRetirement = retirementYear
+    ? startBalance(projections, retirementIndex, basis)
+    : null;
+  const retirementIncome = retirementYear
+    ? toBasis(
+        retirementYear.socialSecurity +
           retirementYear.spouseSocialSecurity +
           retirementYear.pension +
-          retirementYear.investmentIncome
-      : 0,
-  );
+          retirementYear.investmentIncome,
+        retirementYear.priceIndex,
+        basis,
+      )
+    : null;
   const ending = endingToBasis(result.medianEndingPortfolio, result, basis);
   const yearsToFI = result.fireAge === null ? null : result.fireAge - plan.personal.age;
   const livingSpending = describeLivingSpending(projections, plan, basis);

@@ -109,7 +109,7 @@ describe('child tax credit', () => {
     expect(without - taxOn({ ...couple, wages, childrenUnder17: 2 }).federal).toBeCloseTo(4_050, 2);
   });
 
-  it('uses what ordinary tax leaves over against gains tax, and is never refunded', () => {
+  it('uses what ordinary tax leaves over against gains tax, with no refund without wages', () => {
     // 1,000 of ordinary tax plus 15% of 20,000 of gains
     const income = { otherOrdinaryIncome: 26_600, ltcg: 61_050 };
     const without = taxOn(income);
@@ -119,6 +119,15 @@ describe('child tax credit', () => {
     expect(one.federal).toBe(0);
     expect(one.capitalGains).toBe(1_700);
     expect(taxOn({ ...income, childrenUnder17: 3 }).total).toBe(0);
+  });
+
+  it('refunds unused credit up to 15% of earnings above $2,500 and $1,800 per child', () => {
+    const refund = (wages: number) => -taxOn({ ...couple, wages, childrenUnder17: 2 }).federal;
+    expect(refund(2_500)).toBeCloseTo(0, 2);
+    expect(refund(12_500)).toBe(1_500);
+    expect(refund(30_000)).toBe(3_600);
+    // 10% of 15,000 uses 1,500 of the 4,600, leaving 3,100 to refund
+    expect(refund(33_200 + 15_000)).toBe(3_100);
   });
 });
 
@@ -177,6 +186,14 @@ describe('state tax', () => {
     // Couple: 58,920 taxable -> 221.58 + 607.40 + 255.68 = 1,084.66, less 4 x 153.
     const average = (2_540.85 - 306 + (1_084.66 - 612)) / 2 / 70_000;
     expect(getStateRetirementTaxRate('California')).toBeCloseTo(average, 3);
+  });
+
+  it('applies the higher rate before the state\'s qualifying age', () => {
+    expect(getStateRetirementTaxRate('Georgia', 61)).toBe(0.037);
+    expect(getStateRetirementTaxRate('Georgia', 62)).toBe(0);
+    expect(getStateRetirementTaxRate('MS', 45)).toBeGreaterThan(0.02);
+    expect(getStateRetirementTaxRate('IL', 45)).toBe(0); // exempt at any age
+    expect(getStateRetirementTaxRate('NC', 45)).toBe(getStateRetirementTaxRate('NC'));
   });
 
   it('returns 0 for unknown states', () => {

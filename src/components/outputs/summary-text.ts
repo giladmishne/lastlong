@@ -1,6 +1,6 @@
 import type { FirePlan, SimulationResult } from '../../engine/types';
 import type { DollarBasis } from '../../store/view-store';
-import { BASIS_LABEL, endingToBasis, toBasis } from './dollars';
+import { BASIS_LABEL, endingToBasis, startBalance } from './dollars';
 import { fmtChance, fmtFull } from './format';
 import { describeLivingSpending } from './living-spending';
 import { ageLabel, firstUnfundedYear, isMonteCarlo } from './outcome';
@@ -14,7 +14,7 @@ export function buildSummaryText(
 ): string {
   const { lifeExpectancy } = plan.personal;
   const last = result.projections[result.projections.length - 1];
-  const retirement = result.projections.find((yr) => yr.isRetired);
+  const retirementIndex = result.projections.findIndex((yr) => yr.isRetired);
   const unfunded = firstUnfundedYear(result.projections);
   const ending = (amount: number) => fmtFull(endingToBasis(amount, result, basis));
 
@@ -44,9 +44,9 @@ export function buildSummaryText(
       : []),
     `Financial independence age: ${result.fireAge ?? 'Not reached'}`,
     `Portfolio now: ${fmtFull(result.projections[0].portfolioStart)}`,
-    ...(retirement
+    ...(retirementIndex >= 0
       ? [
-          `Portfolio at retirement: ${fmtFull(toBasis(retirement.portfolioStart, retirement.priceIndex, basis))}`,
+          `Portfolio at retirement: ${fmtFull(startBalance(result.projections, retirementIndex, basis))}`,
         ]
       : []),
     '',
