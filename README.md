@@ -15,18 +15,19 @@
 
 Last Long models your entire financial life from today through retirement and beyond. You enter your current situation — income, assets, expenses, housing, children — and it projects year-by-year whether your money will last, accounting for taxes, inflation, Social Security, and the unexpected.
 
-Everything runs in the browser. No accounts, no data collection, no server-side storage. Your plan lives in your browser and can be shared via URL. Open source.
+Every calculation runs in your browser. There are no accounts, and your plan is not stored on a server. It lives in your browser, and leaves it only in links or files you choose to share. Open source.
 
 ### Key Features
 
 - **Year-by-year projections** with inflation-adjusted income, expenses, and portfolio growth
 - **Monte Carlo simulation** (up to 25,000 trials) for probability-based retirement confidence
-- **Full tax modeling** — federal brackets, state taxes, capital gains, Social Security taxation, Roth conversions
+- **Tax modeling** — federal brackets, payroll tax, capital gains, Social Security taxation, early-withdrawal penalties, and an effective state tax rate you can adjust
 - **Multiple withdrawal strategies** — constant dollar, percent of portfolio, guardrails, variable percentage withdrawal (VPW)
 - **Life event planning** — children's education, career changes, downsizing, inheritances, one-off expenses
-- **Stress testing** — recession scenarios, job loss, extended bear markets, healthcare crises
+- **Stress testing** — recessions, long bear markets, high inflation, a housing crash, a health crisis, or an AI-driven loss of income
 - **Cost of living presets** — LCOL through UHCOL with one click
-- **Shareable plans** — copy a URL that encodes all your inputs
+- **Several plans** — save plans under names, or export and import them as files
+- **Shareable plans** — copy a link that contains all your inputs
 
 ---
 
@@ -96,7 +97,11 @@ All amounts you enter are in **today's dollars**. The projection engine automati
 | Child launch costs | General inflation, each expense applied at its specific age |
 | One-off expenses | Inflation-adjusted if you check the box |
 | Housing costs | Property tax, insurance, and maintenance all inflation-adjusted |
-| Social Security | Calculated from earnings history with optional benefit reduction |
+| Social Security | Estimated from your earnings, or the benefit you enter, with an optional reduction |
+
+### Taxes and Withdrawals
+
+When income does not cover a year's expenses and taxes, the difference is withdrawn from your accounts in a fixed order. Each type of account is taxed by its own rules, including early-withdrawal penalties and required minimum distributions. The tax rules are simplified, and optional strategies such as Roth conversions are not modeled.
 
 ### Child Launch Cost Timing
 
@@ -123,7 +128,10 @@ When you enter post-college support amounts, each hits at a specific age:
 
 ## Privacy
 
-Last Long runs entirely in your browser. No data is sent to any server. When you use "Copy Link", your plan is encoded in the URL itself — no server storage involved.
+Your plan is calculated and saved in your browser. It is never sent to a server.
+
+- **Share links** contain your whole plan, compressed but not encrypted, so anyone with the link can read all your inputs. The plan is in the part of the URL after `#`, which browsers do not send to the server, and it is removed from the address bar when the link is opened.
+- **Analytics:** the site uses Vercel Web Analytics for anonymous page-view counts. Anything after `?` or `#` is removed from the page address before it is reported, so analytics never receive your plan.
 
 ---
 

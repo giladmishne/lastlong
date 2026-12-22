@@ -115,6 +115,7 @@ export default function PlansDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (savedPlans.some((saved) => saved.name === name.trim())) {
+            setStatus(null);
             setPending({ action: 'overwrite', name: name.trim() });
           } else {
             save();
