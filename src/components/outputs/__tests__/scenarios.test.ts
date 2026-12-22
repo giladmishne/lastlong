@@ -54,9 +54,31 @@ describe('buildScenarios', () => {
     expect(kinds(plan)).not.toContain('retire-5');
   });
 
+  it('still offers working longer to someone set to retire this year', () => {
+    const plan = createDefaultPlan();
+    plan.personal.age = 60;
+    expect(kinds(plan).filter((id) => id.startsWith('retire'))).toEqual(['retire2', 'retire5']);
+    expect(find(plan, 'retire2').plan.assumptions.targetRetirementAge).toBe(62);
+
+    const spouseOnly = couple();
+    spouseOnly.personal.age = 66;
+    spouseOnly.personal.spouseAge = 60;
+    spouseOnly.income.spouseRetirementAge = 60;
+    expect(find(spouseOnly, 'retire2').label).toBe('Spouse retires 2 years later');
+  });
+
+  it("leaves one person's date alone when only the other's can move", () => {
+    const plan = couple();
+    plan.personal.spouseAge = 59; // retires with the primary's setting, at 60
+    const { label, plan: changed } = find(plan, 'retire-2');
+    expect(label).toBe('Retire 2 years earlier');
+    expect(changed.assumptions.targetRetirementAge).toBe(58);
+    expect(changed.income.spouseRetirementAge).toBe(60);
+  });
+
   it('moves only the spouse when only the spouse still works', () => {
     const plan = couple();
-    plan.personal.age = 60;
+    plan.personal.age = 62; // retired two years ago
     plan.income.spouseRetirementAge = 58;
     const { label, detail, plan: changed } = find(plan, 'retire2');
     expect([label, detail]).toEqual(['Spouse retires 2 years later', 'at 60']);
@@ -103,6 +125,27 @@ describe('buildScenarios', () => {
 
     plan.personal.age = 68;
     expect(kinds(plan)).not.toContain('claimAt70');
+  });
+
+  it('delays only a spouse with a benefit of their own', () => {
+    const plan = couple();
+    expect(find(plan, 'claimAt70').label).toBe('Both claim Social Security at 70');
+
+    plan.income.spouseEarnedIncome = 0;
+    const { label, plan: changed } = find(plan, 'claimAt70');
+    expect(label).toBe('Claim Social Security at 70');
+    expect(changed.income.spouseSocialSecurityAge).toBe(67);
+
+    plan.income.spouseAveragePastEarnings = 50_000;
+    expect(find(plan, 'claimAt70').label).toContain('Both');
+    plan.income.spouseSSBenefit = 0;
+    expect(find(plan, 'claimAt70').label).toBe('Claim Social Security at 70');
+  });
+
+  it('says that conservative returns also lower bonds', () => {
+    expect(find(createDefaultPlan(), 'conservativeReturns').detail).toBe(
+      'stocks return 5% a year instead of 7%, bonds 3% instead of 4%',
+    );
   });
 
   it('skips conservative returns when the plan already uses them', () => {

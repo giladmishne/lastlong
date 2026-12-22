@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runFullSimulation } from '../../../engine/projection';
 import { createDefaultPlan } from '../../../store/defaults';
-import { endingToBasis, eventText, portfolioChange, toBasis } from '../dollars';
+import { endingToBasis, eventText, portfolioChange, startBalance, toBasis } from '../dollars';
 import { fmtChance, fmtFull } from '../format';
 import { deriveRiskFlags } from '../risk-flags';
 
@@ -33,11 +33,25 @@ describe('dollar basis', () => {
     expect(portfolioChange(result.projections, 1, 'future')).toBe(second.portfolioEnd - first.portfolioEnd);
   });
 
-  it('converts engine amounts inside event text', () => {
+  it("opens each year at the previous year-end's value", () => {
+    const { projections } = result;
+    expect(startBalance(projections, 0, 'today')).toBe(projections[0].portfolioStart);
+    for (let i = 1; i < projections.length; i++) {
+      const prev = projections[i - 1];
+      expect(startBalance(projections, i, 'today')).toBeCloseTo(prev.portfolioEnd / prev.priceIndex, 0);
+    }
+  });
+
+  it("converts only the engine's own amount in event text", () => {
     expect(eventText('Kitchen: $50,000', 2, 'today')).toBe('Kitchen: $25,000');
     expect(eventText('Kitchen: $50,000', 2, 'future')).toBe('Kitchen: $50,000');
     expect(eventText('Aunt ($10,000, 50% probability)', 2, 'today')).toBe('Aunt ($5,000, 50% probability)');
-    expect(eventText('The $20k car: $20,000', 2, 'today')).toBe('The $20k car: $10,000');
+    expect(eventText('Started Social Security at age 67 ($40,000/yr)', 2, 'today')).toBe(
+      'Started Social Security at age 67 ($20,000/yr)',
+    );
+    // Amounts typed into names stay as typed
+    expect(eventText('The $20k car, not $8,000: $20,000', 2, 'today')).toBe('The $20k car, not $8,000: $10,000');
+    expect(eventText('Lose $5,000 a month begins', 2, 'today')).toBe('Lose $5,000 a month begins');
   });
 
   it('raises the same risk flags in either basis', () => {
