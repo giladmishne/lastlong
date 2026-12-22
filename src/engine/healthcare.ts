@@ -6,7 +6,7 @@
 // IRMAA tables and the Federal Poverty Level come from src/data/tax-brackets.ts
 // — the single source of truth. Income-tier lookups (IRMAA tiers, FPL) are
 // indexed to general inflation: nominal income is deflated by the cumulative
-// price level and applied against the 2026 tables. Premiums and out-of-pocket
+// price level and applied against the tables. Premiums and out-of-pocket
 // costs grow with healthcare inflation, EXCEPT the ACA income-capped premium,
 // which is a percentage of nominal income and therefore tracks general
 // inflation.
@@ -17,39 +17,46 @@ import {
   IRMAA_BRACKETS_SINGLE,
   IRMAA_BRACKETS_MARRIED,
 } from '@/data/tax-brackets';
-import type { FilingStatus } from '@/data/tax-brackets';
+import type { FilingStatus, IRMAABracket } from '@/data/tax-brackets';
+import { getStateCode } from '@/data/state-taxes';
 
 // ---------------------------------------------------------------------------
-// ACA (Pre-Medicare) Costs
-// Ages < 65, using approximate non-subsidized premiums by age band
+// ACA (Pre-Medicare) Benchmark Premiums
 // ---------------------------------------------------------------------------
 
-// Approximate monthly silver plan premiums by age (non-subsidized, 2025-ish)
-// These are national averages and vary significantly by location.
-// The ACA uses age rating curves where premiums can vary by 3:1 from
-// youngest to oldest adults.
+// National average 2027 benchmark (second-lowest-cost silver) premium for a
+// 40-year-old, before subsidies (KFF). State averages run from about $490 to
+// $1,310.
+const BENCHMARK_MONTHLY_PREMIUM_AGE_40 = 703;
 
-function getBaseMonthlyPremium(age: number): number {
-  // ACA age rating curve (approximate monthly benchmark silver plan)
-  if (age < 21) return 350;
-  if (age < 25) return 370;
-  if (age < 30) return 400;
-  if (age < 35) return 430;
-  if (age < 40) return 470;
-  if (age < 45) return 520;
-  if (age < 50) return 590;
-  if (age < 55) return 700;
-  if (age < 60) return 850;
-  if (age < 64) return 1050;
-  return 1150; // 64
+// Federal default age curve (45 CFR 147.102, CMS), relative to age 21.
+// Index 0 is ages 0-14, then one entry per year from 15 to 64.
+const ACA_AGE_CURVE = [
+  0.765, 0.833, 0.859, 0.885, 0.913, 0.941, 0.97, // 0-14, 15-20
+  1, 1, 1, 1, 1.004, 1.024, 1.048, 1.087, 1.119, // 21-29
+  1.135, 1.159, 1.183, 1.198, 1.214, 1.222, 1.23, 1.238, 1.246, 1.262, // 30-39
+  1.278, 1.302, 1.325, 1.357, 1.397, 1.444, 1.5, 1.563, 1.635, 1.706, // 40-49
+  1.786, 1.865, 1.952, 2.04, 2.135, 2.23, 2.333, 2.437, 2.548, 2.603, // 50-59
+  2.714, 2.81, 2.873, 2.952, 3, // 60-64
+];
+
+function getAgeFactor(age: number): number {
+  return ACA_AGE_CURVE[Math.min(Math.max(Math.floor(age) - 14, 0), ACA_AGE_CURVE.length - 1)];
+}
+
+const BENCHMARK_ANNUAL_PREMIUM_AGE_21 =
+  (BENCHMARK_MONTHLY_PREMIUM_AGE_40 * 12) / getAgeFactor(40);
+
+function getBenchmarkAnnualPremium(age: number): number {
+  return BENCHMARK_ANNUAL_PREMIUM_AGE_21 * getAgeFactor(age);
 }
 
 // ---------------------------------------------------------------------------
 // ACA Premium Tax Credit (Subsidy)
 //
-// Based on income as % of FPL. The enhanced 2021-2025 credits expired, so in
-// 2026 eligibility ends above 400% FPL and the statutory applicable percentage
-// table is used below.
+// Based on income as % of FPL. The enhanced 2021-2025 credits expired, so
+// eligibility ends above 400% FPL. Applicable percentages for 2027: IRS Rev.
+// Proc. 2026-26.
 // ---------------------------------------------------------------------------
 
 interface PremiumCapBracket {
@@ -60,12 +67,12 @@ interface PremiumCapBracket {
 }
 
 const PREMIUM_CAP_BRACKETS: PremiumCapBracket[] = [
-  { minFPLPercent: 100, maxFPLPercent: 133, initialPercent: 0.021, finalPercent: 0.021 },
-  { minFPLPercent: 133, maxFPLPercent: 150, initialPercent: 0.0314, finalPercent: 0.0419 },
-  { minFPLPercent: 150, maxFPLPercent: 200, initialPercent: 0.0419, finalPercent: 0.066 },
-  { minFPLPercent: 200, maxFPLPercent: 250, initialPercent: 0.066, finalPercent: 0.0844 },
-  { minFPLPercent: 250, maxFPLPercent: 300, initialPercent: 0.0844, finalPercent: 0.0996 },
-  { minFPLPercent: 300, maxFPLPercent: 400.000001, initialPercent: 0.0996, finalPercent: 0.0996 },
+  { minFPLPercent: 100, maxFPLPercent: 133, initialPercent: 0.0215, finalPercent: 0.0215 },
+  { minFPLPercent: 133, maxFPLPercent: 150, initialPercent: 0.0323, finalPercent: 0.043 },
+  { minFPLPercent: 150, maxFPLPercent: 200, initialPercent: 0.043, finalPercent: 0.0678 },
+  { minFPLPercent: 200, maxFPLPercent: 250, initialPercent: 0.0678, finalPercent: 0.0866 },
+  { minFPLPercent: 250, maxFPLPercent: 300, initialPercent: 0.0866, finalPercent: 0.1022 },
+  { minFPLPercent: 300, maxFPLPercent: 400.000001, initialPercent: 0.1022, finalPercent: 0.1022 },
 ];
 
 function getApplicablePremiumPercentage(fplPercent: number): number | null {
@@ -79,14 +86,32 @@ function getApplicablePremiumPercentage(fplPercent: number): number | null {
   return null;
 }
 
+// States that have not expanded Medicaid to adults up to 138% FPL
+const NON_EXPANSION_STATES = new Set([
+  'AL', 'FL', 'GA', 'KS', 'MS', 'SC', 'TN', 'TX', 'WI', 'WY',
+]);
+
+/** Whether a state (code or full name) covers adults up to 138% FPL under Medicaid. */
+export function isMedicaidExpansionState(state: string): boolean {
+  return !NON_EXPANSION_STATES.has(getStateCode(state) ?? '');
+}
+
 /**
  * Household ACA premium after the subsidy. Married households get ONE
- * subsidy: the summed benchmark premiums of all pre-65 adults are compared
+ * subsidy: the summed benchmark premiums of everyone on the plan are compared
  * against a single household income cap.
  *
- * @param benchmarkAnnual - summed household benchmark premiums, 2025 dollars
- * @param nominalIncome - household income in nominal (future) dollars
- * @param realIncome - household income deflated to today's dollars
+ * Low incomes:
+ * - assumeMedicaid true: below 100% FPL, Medicaid covers all but 10% of the
+ *   benchmark premium.
+ * - assumeMedicaid false: full unsubsidized premium below 100% FPL, and below
+ *   138% FPL in Medicaid expansion states. From 2027 expansion adults must
+ *   meet a work requirement, and anyone who is refused Medicaid for that
+ *   reason is also barred from the premium subsidy.
+ *
+ * @param benchmarkAnnual - summed household benchmark premiums, today's dollars
+ * @param nominalIncome - household MAGI in nominal (future) dollars
+ * @param realIncome - household MAGI deflated to today's dollars
  */
 function getACAHouseholdPremium(
   benchmarkAnnual: number,
@@ -94,17 +119,18 @@ function getACAHouseholdPremium(
   realIncome: number,
   householdSize: number,
   healthcarePriceLevel: number,
+  assumeMedicaid: boolean,
+  isExpansionState: boolean,
 ): number {
-  const fpl = getFederalPovertyLevel(householdSize);
-  const fplPercent = (realIncome / fpl) * 100;
+  const fplPercent = (realIncome / getFederalPovertyLevel(householdSize)) * 100;
 
   // Unsubsidized benchmark premium grows with healthcare inflation
   const benchmarkNominal = benchmarkAnnual * healthcarePriceLevel;
 
-  // Below 100% FPL: no ACA subsidy (Medicaid eligible in expansion states)
-  if (fplPercent < 100) {
-    // Assume Medicaid covers most costs
-    return benchmarkNominal * 0.1; // minimal cost
+  if (assumeMedicaid) {
+    if (fplPercent < 100) return benchmarkNominal * 0.1;
+  } else if (fplPercent < (isExpansionState ? 138 : 100)) {
+    return benchmarkNominal;
   }
 
   const premiumCapPercent = getApplicablePremiumPercentage(fplPercent);
@@ -118,63 +144,45 @@ function getACAHouseholdPremium(
 
 // ---------------------------------------------------------------------------
 // Out-of-Pocket Estimates (Pre-Medicare)
-// Average OOP including copays, coinsurance, prescriptions
+// Planning estimates for copays, coinsurance and prescriptions beyond premiums
 // ---------------------------------------------------------------------------
 
+const CHILD_ANNUAL_OOP = 700;
+
 function getAnnualOOP(age: number): number {
-  // Approximate annual out-of-pocket costs by age (beyond premiums)
   if (age < 30) return 1500;
   if (age < 40) return 2000;
   if (age < 50) return 2500;
   if (age < 55) return 3500;
   if (age < 60) return 4500;
-  if (age < 65) return 5500;
-  return 3000; // Medicare age (lower OOP due to better coverage)
+  return 5500;
 }
 
 // ---------------------------------------------------------------------------
 // Medicare Costs (Age 65+)
 // ---------------------------------------------------------------------------
 
-// Part B standard premium (2026)
-const MEDICARE_PART_B_STANDARD = 202.9; // monthly
+// Part B standard premium (CMS, 2027)
+const MEDICARE_PART_B_STANDARD = 209.4; // monthly
 
-// Average stand-alone Part D plan total premium (CMS 2026 projection)
-const MEDICARE_PART_D_AVERAGE = 34.5; // monthly
+// Average stand-alone Part D plan total premium (CMS 2027 projection)
+const MEDICARE_PART_D_AVERAGE = 36; // monthly
 
-// Medigap (supplement) planning estimate (Plan G; varies by market)
-const MEDIGAP_AVERAGE = 180.0; // monthly
+// Medigap Plan G planning estimate. No official average exists: published 2026
+// averages run from about $165 to $220 at age 65, and prices rise with age.
+const MEDIGAP_AVERAGE = 220; // monthly
 
-// ---------------------------------------------------------------------------
-// IRMAA Surcharges (2026)
-// Income-Related Monthly Adjustment Amount for Parts B and D
-// Based on MAGI from 2 years prior
-// ---------------------------------------------------------------------------
+const MEDICARE_ANNUAL_OOP = 3000;
 
-function getIRMAASurcharge(
-  realIncome: number,
-  filingStatus: FilingStatus,
-): { partBMonthly: number; partDMonthly: number } {
+function getIRMAABracket(realIncome: number, filingStatus: FilingStatus): IRMAABracket {
   // IRMAA income tiers are inflation-indexed, so lookup uses income deflated
-  // to today's dollars against the 2026 tables.
+  // to today's dollars. A tier includes its upper limit.
   const brackets =
     filingStatus === 'married' ? IRMAA_BRACKETS_MARRIED : IRMAA_BRACKETS_SINGLE;
-
   for (const bracket of brackets) {
-    if (realIncome >= bracket.magiMin && realIncome < bracket.magiMax) {
-      return {
-        partBMonthly: bracket.partBMonthly,
-        partDMonthly: bracket.partDMonthly,
-      };
-    }
+    if (realIncome <= bracket.magiMax) return bracket;
   }
-
-  // Unreachable (top bracket is open-ended), but keeps the lookup total
-  const lastBracket = brackets[brackets.length - 1];
-  return {
-    partBMonthly: lastBracket.partBMonthly,
-    partDMonthly: lastBracket.partDMonthly,
-  };
+  return brackets[brackets.length - 1];
 }
 
 // Per-person Medicare cost. Each beneficiary pays their own premiums and
@@ -186,7 +194,7 @@ function getMedicareCost(
   filingStatus: FilingStatus,
   healthcarePriceLevel: number,
 ): number {
-  const irmaa = getIRMAASurcharge(realIncome, filingStatus);
+  const irmaa = getIRMAABracket(realIncome, filingStatus);
 
   const monthlyTotal =
     MEDICARE_PART_B_STANDARD +
@@ -195,52 +203,75 @@ function getMedicareCost(
     irmaa.partDMonthly +
     MEDIGAP_AVERAGE;
 
-  // Add annual OOP estimate for Medicare age
-  const annualOOP = 3000;
-
-  return (monthlyTotal * 12 + annualOOP) * healthcarePriceLevel;
+  return (monthlyTotal * 12 + MEDICARE_ANNUAL_OOP) * healthcarePriceLevel;
 }
 
 // ---------------------------------------------------------------------------
 // Main Healthcare Cost Function (household-level, for a future year)
 //
-// Covers the primary person and spouse (if any): Medicare for those 65+,
-// ACA + out-of-pocket for those under 65. A married household computes ONE
-// ACA premium subsidy against a single household income cap.
+// Covers the primary person, spouse and children (if any): Medicare for those
+// 65+, ACA + out-of-pocket for those under 65. The household computes ONE ACA
+// premium subsidy against a single household income cap.
 // ---------------------------------------------------------------------------
 
+export interface HealthcareOptions {
+  /** Ages of children on the family's plan; ages 26 and up are ignored. */
+  childAges?: readonly number[];
+  /** Household MAGI from two years earlier (nominal), for IRMAA; defaults to acaIncome. */
+  irmaaIncome?: number;
+  /** Whether income below 100% FPL means Medicaid; see getACAHouseholdPremium. Default true. */
+  assumeMedicaid?: boolean;
+  /** From isMedicaidExpansionState; only matters when assumeMedicaid is false. Default true. */
+  isExpansionState?: boolean;
+}
+
+/**
+ * @param acaIncome - Household MAGI for the year of coverage (nominal). The
+ *   subsidy is settled on the tax return, so pass the current year's MAGI.
+ */
 export function projectedHealthcareCost(
   age: number,
   spouseAge: number | null,
-  annualIncome: number,
+  acaIncome: number,
   householdSize: number,
   filingStatus: FilingStatus,
   healthcarePriceLevel: number,
   priceLevel: number,
+  options: HealthcareOptions = {},
 ): number {
-  // Deflate nominal income to today's dollars for indexed tier lookups
-  const realIncome = annualIncome / priceLevel;
+  const { irmaaIncome = acaIncome, assumeMedicaid = true, isExpansionState = true } = options;
 
   let total = 0;
-  let acaBenchmarkAnnual = 0; // household pool of benchmark premiums (2025 dollars)
+  let acaBenchmarkAnnual = 0; // household pool of benchmark premiums (today's dollars)
 
   const adultAges = spouseAge != null ? [age, spouseAge] : [age];
   for (const adultAge of adultAges) {
     if (adultAge >= 65) {
-      total += getMedicareCost(realIncome, filingStatus, healthcarePriceLevel);
+      total += getMedicareCost(irmaaIncome / priceLevel, filingStatus, healthcarePriceLevel);
     } else {
-      acaBenchmarkAnnual += getBaseMonthlyPremium(adultAge) * 12;
+      acaBenchmarkAnnual += getBenchmarkAnnualPremium(adultAge);
       total += getAnnualOOP(adultAge) * healthcarePriceLevel;
     }
+  }
+
+  // Insurers charge for at most three children under 21
+  let chargedUnder21 = 0;
+  for (const childAge of options.childAges ?? []) {
+    if (childAge >= 26) continue;
+    total += CHILD_ANNUAL_OOP * healthcarePriceLevel;
+    if (childAge < 21 && ++chargedUnder21 > 3) continue;
+    acaBenchmarkAnnual += getBenchmarkAnnualPremium(childAge);
   }
 
   if (acaBenchmarkAnnual > 0) {
     total += getACAHouseholdPremium(
       acaBenchmarkAnnual,
-      annualIncome,
-      realIncome,
+      acaIncome,
+      acaIncome / priceLevel,
       householdSize,
       healthcarePriceLevel,
+      assumeMedicaid,
+      isExpansionState,
     );
   }
 

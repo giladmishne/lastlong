@@ -1,10 +1,18 @@
 // ============================================================================
-// 2026 Federal Tax Data
-// Sources: IRS Revenue Procedure 2025-32 and 2026 agency releases.
+// Federal Tax, Social Security and Medicare Data (TABLE_YEAR)
+// Sources: IRS Rev. Proc. 2026-35 (income tax), Rev. Proc. 2026-24 (HSA),
+// Notice 2026-66 (retirement plans); SSA 2027 COLA notice (Federal Register
+// 2026-21796); CMS 2027 Medicare Parts A & B fact sheet.
 //
 // src/data/ is the single source of truth for these tables. They are consumed
 // by src/engine and src/components — do not redefine these values elsewhere.
 // ============================================================================
+
+/**
+ * Calendar year of the tables here and in state-taxes.ts and healthcare.ts.
+ * A unit test fails once the calendar passes it: refresh every table together.
+ */
+export const TABLE_YEAR = 2027;
 
 // ---------------------------------------------------------------------------
 // Filing Status Type
@@ -13,7 +21,7 @@
 export type FilingStatus = 'single' | 'married' | 'headOfHousehold';
 
 // ---------------------------------------------------------------------------
-// Federal Income Tax Brackets (2026)
+// Federal Income Tax Brackets
 // ---------------------------------------------------------------------------
 
 export interface TaxBracket {
@@ -24,46 +32,46 @@ export interface TaxBracket {
 
 export const FEDERAL_TAX_BRACKETS: Record<FilingStatus, TaxBracket[]> = {
   single: [
-    { min: 0, max: 12400, rate: 0.10 },
-    { min: 12400, max: 50400, rate: 0.12 },
-    { min: 50400, max: 105700, rate: 0.22 },
-    { min: 105700, max: 201775, rate: 0.24 },
-    { min: 201775, max: 256225, rate: 0.32 },
-    { min: 256225, max: 640600, rate: 0.35 },
-    { min: 640600, max: Infinity, rate: 0.37 },
+    { min: 0, max: 12800, rate: 0.10 },
+    { min: 12800, max: 52025, rate: 0.12 },
+    { min: 52025, max: 109125, rate: 0.22 },
+    { min: 109125, max: 208325, rate: 0.24 },
+    { min: 208325, max: 264550, rate: 0.32 },
+    { min: 264550, max: 661375, rate: 0.35 },
+    { min: 661375, max: Infinity, rate: 0.37 },
   ],
   married: [
-    { min: 0, max: 24800, rate: 0.10 },
-    { min: 24800, max: 100800, rate: 0.12 },
-    { min: 100800, max: 211400, rate: 0.22 },
-    { min: 211400, max: 403550, rate: 0.24 },
-    { min: 403550, max: 512450, rate: 0.32 },
-    { min: 512450, max: 768700, rate: 0.35 },
-    { min: 768700, max: Infinity, rate: 0.37 },
+    { min: 0, max: 25600, rate: 0.10 },
+    { min: 25600, max: 104050, rate: 0.12 },
+    { min: 104050, max: 218250, rate: 0.22 },
+    { min: 218250, max: 416650, rate: 0.24 },
+    { min: 416650, max: 529100, rate: 0.32 },
+    { min: 529100, max: 793650, rate: 0.35 },
+    { min: 793650, max: Infinity, rate: 0.37 },
   ],
   headOfHousehold: [
-    { min: 0, max: 17700, rate: 0.10 },
-    { min: 17700, max: 67450, rate: 0.12 },
-    { min: 67450, max: 105700, rate: 0.22 },
-    { min: 105700, max: 201750, rate: 0.24 },
-    { min: 201750, max: 256200, rate: 0.32 },
-    { min: 256200, max: 640600, rate: 0.35 },
-    { min: 640600, max: Infinity, rate: 0.37 },
+    { min: 0, max: 18250, rate: 0.10 },
+    { min: 18250, max: 69650, rate: 0.12 },
+    { min: 69650, max: 109100, rate: 0.22 },
+    { min: 109100, max: 208300, rate: 0.24 },
+    { min: 208300, max: 264550, rate: 0.32 },
+    { min: 264550, max: 661350, rate: 0.35 },
+    { min: 661350, max: Infinity, rate: 0.37 },
   ],
 };
 
 // ---------------------------------------------------------------------------
-// Standard Deduction (2026)
+// Standard Deduction
 // ---------------------------------------------------------------------------
 
 export const STANDARD_DEDUCTION: Record<FilingStatus, number> = {
-  single: 16100,
-  married: 32200,
-  headOfHousehold: 24150,
+  single: 16600,
+  married: 33200,
+  headOfHousehold: 24925,
 };
 
 /**
- * Additional standard deduction for taxpayers age 65+ or blind (2026).
+ * Additional standard deduction for taxpayers age 65+ or blind.
  * Per person, per qualifying condition.
  *
  * Note: the temporary OBBBA "senior bonus" deduction ($6,000 per person 65+,
@@ -71,31 +79,46 @@ export const STANDARD_DEDUCTION: Record<FilingStatus, number> = {
  * temporary and would overstate after-tax income over a long planning horizon.
  */
 export const ADDITIONAL_STANDARD_DEDUCTION: Record<FilingStatus, number> = {
-  single: 2050,
-  married: 1650, // per qualifying spouse
-  headOfHousehold: 2050,
+  single: 2100,
+  married: 1700, // per qualifying spouse
+  headOfHousehold: 2100,
 };
 
 // ---------------------------------------------------------------------------
-// Long-Term Capital Gains & Qualified Dividends Brackets (2026)
+// Long-Term Capital Gains & Qualified Dividends Brackets
 // ---------------------------------------------------------------------------
 
 export const CAPITAL_GAINS_BRACKETS: Record<FilingStatus, TaxBracket[]> = {
   single: [
-    { min: 0, max: 49450, rate: 0.00 },
-    { min: 49450, max: 545500, rate: 0.15 },
-    { min: 545500, max: Infinity, rate: 0.20 },
+    { min: 0, max: 51050, rate: 0.00 },
+    { min: 51050, max: 563200, rate: 0.15 },
+    { min: 563200, max: Infinity, rate: 0.20 },
   ],
   married: [
-    { min: 0, max: 98900, rate: 0.00 },
-    { min: 98900, max: 613700, rate: 0.15 },
-    { min: 613700, max: Infinity, rate: 0.20 },
+    { min: 0, max: 102100, rate: 0.00 },
+    { min: 102100, max: 633600, rate: 0.15 },
+    { min: 633600, max: Infinity, rate: 0.20 },
   ],
   headOfHousehold: [
-    { min: 0, max: 66200, rate: 0.00 },
-    { min: 66200, max: 579600, rate: 0.15 },
-    { min: 579600, max: Infinity, rate: 0.20 },
+    { min: 0, max: 68350, rate: 0.00 },
+    { min: 68350, max: 598400, rate: 0.15 },
+    { min: 598400, max: Infinity, rate: 0.20 },
   ],
+};
+
+// ---------------------------------------------------------------------------
+// Child Tax Credit
+// ---------------------------------------------------------------------------
+
+export const CHILD_TAX_CREDIT = {
+  perChild: 2300, // child under 17
+  // Phase-out threshold, fixed in nominal dollars by law: the credit falls $50
+  // for each $1,000 (or part of it) of MAGI above it
+  phaseoutThreshold: {
+    single: 200000,
+    married: 400000,
+    headOfHousehold: 200000,
+  } as Record<FilingStatus, number>,
 };
 
 // ---------------------------------------------------------------------------
@@ -112,18 +135,18 @@ export const NIIT_THRESHOLDS: Record<FilingStatus, number> = {
 };
 
 // ---------------------------------------------------------------------------
-// FICA / Payroll Taxes (2026)
+// FICA / Payroll Taxes
 // ---------------------------------------------------------------------------
 
 /**
- * 2026 Social Security taxable wage base. Single source for both FICA
- * withholding and the SS earnings cap (do not repeat this value).
+ * Social Security taxable wage base. Single source for both FICA withholding
+ * and the SS earnings cap (do not repeat this value).
  */
-export const SS_WAGE_BASE_2026 = 184500;
+export const SS_WAGE_BASE = 192300;
 
 export const FICA = {
   socialSecurityRate: 0.062, // employee portion
-  socialSecurityWageCap: SS_WAGE_BASE_2026,
+  socialSecurityWageCap: SS_WAGE_BASE,
   medicareRate: 0.0145, // employee portion
   additionalMedicareRate: 0.009, // on earnings above threshold
   additionalMedicareThreshold: {
@@ -133,40 +156,8 @@ export const FICA = {
   } as Record<FilingStatus, number>,
 };
 
-/**
- * Self-employment tax rates (combined employer + employee).
- * Self-employed pay both halves but deduct the employer portion.
- */
-export const SELF_EMPLOYMENT_TAX = {
-  socialSecurityRate: 0.124, // 6.2% x 2
-  medicareRate: 0.029, // 1.45% x 2
-  deductiblePortion: 0.5, // can deduct 50% of SE tax
-};
-
 // ---------------------------------------------------------------------------
-// AMT (Alternative Minimum Tax) Exemptions (2026)
-// ---------------------------------------------------------------------------
-
-export const AMT_EXEMPTION: Record<FilingStatus, number> = {
-  single: 90100,
-  married: 140200,
-  headOfHousehold: 90100,
-};
-
-export const AMT_PHASEOUT_THRESHOLD: Record<FilingStatus, number> = {
-  single: 500000,
-  married: 1000000,
-  headOfHousehold: 500000,
-};
-
-export const AMT_RATES = {
-  rate1: 0.26,
-  rate1Limit: { single: 244500, married: 244500, headOfHousehold: 244500 } as Record<FilingStatus, number>,
-  rate2: 0.28,
-};
-
-// ---------------------------------------------------------------------------
-// Medicare IRMAA Surcharges (2026)
+// Medicare IRMAA Surcharges
 // Income-Related Monthly Adjustment Amount for Medicare Part B & D
 // Based on MAGI from 2 years prior
 // ---------------------------------------------------------------------------
@@ -179,89 +170,79 @@ export interface IRMAABracket {
 }
 
 export const IRMAA_BRACKETS_SINGLE: IRMAABracket[] = [
-  { magiMin: 0, magiMax: 109000, partBMonthly: 0, partDMonthly: 0 },
-  { magiMin: 109000, magiMax: 137000, partBMonthly: 81.2, partDMonthly: 14.5 },
-  { magiMin: 137000, magiMax: 171000, partBMonthly: 202.9, partDMonthly: 37.5 },
-  { magiMin: 171000, magiMax: 205000, partBMonthly: 324.6, partDMonthly: 60.4 },
-  { magiMin: 205000, magiMax: 500000, partBMonthly: 446.3, partDMonthly: 83.3 },
-  { magiMin: 500000, magiMax: Infinity, partBMonthly: 487, partDMonthly: 91 },
+  { magiMin: 0, magiMax: 112000, partBMonthly: 0, partDMonthly: 0 },
+  { magiMin: 112000, magiMax: 141000, partBMonthly: 83.7, partDMonthly: 15.4 },
+  { magiMin: 141000, magiMax: 177000, partBMonthly: 209.4, partDMonthly: 39.7 },
+  { magiMin: 177000, magiMax: 212000, partBMonthly: 335, partDMonthly: 64 },
+  { magiMin: 212000, magiMax: 500000, partBMonthly: 460.6, partDMonthly: 88.3 },
+  { magiMin: 500000, magiMax: Infinity, partBMonthly: 502.4, partDMonthly: 96.4 },
 ];
 
 export const IRMAA_BRACKETS_MARRIED: IRMAABracket[] = [
-  { magiMin: 0, magiMax: 218000, partBMonthly: 0, partDMonthly: 0 },
-  { magiMin: 218000, magiMax: 274000, partBMonthly: 81.2, partDMonthly: 14.5 },
-  { magiMin: 274000, magiMax: 342000, partBMonthly: 202.9, partDMonthly: 37.5 },
-  { magiMin: 342000, magiMax: 410000, partBMonthly: 324.6, partDMonthly: 60.4 },
-  { magiMin: 410000, magiMax: 750000, partBMonthly: 446.3, partDMonthly: 83.3 },
-  { magiMin: 750000, magiMax: Infinity, partBMonthly: 487, partDMonthly: 91 },
+  { magiMin: 0, magiMax: 224000, partBMonthly: 0, partDMonthly: 0 },
+  { magiMin: 224000, magiMax: 282000, partBMonthly: 83.7, partDMonthly: 15.4 },
+  { magiMin: 282000, magiMax: 354000, partBMonthly: 209.4, partDMonthly: 39.7 },
+  { magiMin: 354000, magiMax: 424000, partBMonthly: 335, partDMonthly: 64 },
+  { magiMin: 424000, magiMax: 750000, partBMonthly: 460.6, partDMonthly: 88.3 },
+  { magiMin: 750000, magiMax: Infinity, partBMonthly: 502.4, partDMonthly: 96.4 },
 ];
 
 // ---------------------------------------------------------------------------
-// Federal Poverty Level (2026 HHS Poverty Guidelines, Continental US)
-// Used for ACA premium subsidy calculations.
+// Federal Poverty Level (2026 HHS Poverty Guidelines, contiguous US)
+// Used for ACA premium subsidies, which use the prior year's guidelines: 2027
+// coverage uses these 2026 amounts. The 2027 guidelines come out in January.
 // ---------------------------------------------------------------------------
 
-export const FPL_BASE_2026 = 15960; // 1-person household
-export const FPL_PER_ADDITIONAL_PERSON_2026 = 5680; // per additional person
+export const FPL_BASE = 15960; // 1-person household
+export const FPL_PER_ADDITIONAL_PERSON = 5680; // per additional person
 
 export function getFederalPovertyLevel(householdSize: number): number {
-  return FPL_BASE_2026 + Math.max(householdSize - 1, 0) * FPL_PER_ADDITIONAL_PERSON_2026;
+  return FPL_BASE + Math.max(householdSize - 1, 0) * FPL_PER_ADDITIONAL_PERSON;
 }
 
 // ---------------------------------------------------------------------------
-// Retirement Account Contribution Limits (2026)
+// Retirement Account Contribution Limits
 // ---------------------------------------------------------------------------
 
 export const CONTRIBUTION_LIMITS = {
-  traditional401k: 24500,
-  traditional401kCatchUp: 8000, // age 50-59 and 64+
-  traditional401kSuperCatchUp: 11250, // age 60-63 (SECURE 2.0)
+  traditional401k: 25500,
+  traditional401kCatchUp: 8500, // age 50-59 and 64+
+  traditional401kSuperCatchUp: 11750, // age 60-63 (SECURE 2.0)
   rothIRA: 7500,
   rothIRACatchUp: 1100, // age 50+
   rothIRAIncomePhaseout: {
-    single: { start: 153000, end: 168000 },
-    married: { start: 242000, end: 252000 },
-    headOfHousehold: { start: 153000, end: 168000 },
+    single: { start: 158000, end: 173000 },
+    married: { start: 250000, end: 260000 },
+    headOfHousehold: { start: 158000, end: 173000 },
   } as Record<FilingStatus, { start: number; end: number }>,
-  traditionalIRADeductionPhaseout: {
-    // When covered by employer plan
-    single: { start: 81000, end: 91000 },
-    married: { start: 129000, end: 149000 }, // active participant
-    headOfHousehold: { start: 81000, end: 91000 },
-  } as Record<FilingStatus, { start: number; end: number }>,
-  hsaFamily: 8750,
-  hsaIndividual: 4400,
+  hsaFamily: 9000,
+  hsaIndividual: 4500,
   hsaCatchUp: 1000, // age 55+
 };
 
 // ---------------------------------------------------------------------------
-// Social Security (2026)
+// Social Security
 //
-// The taxable wage base is SS_WAGE_BASE_2026 above. Full retirement age and
+// The taxable wage base is SS_WAGE_BASE above. Full retirement age and
 // early/delayed claiming adjustment factors are NOT duplicated here — use
 // getFullRetirementAge / getAgeAdjustmentFactor in src/engine/social-security.ts,
 // which model the full birth-year schedule.
 // ---------------------------------------------------------------------------
 
 export const SOCIAL_SECURITY = {
-  // Earnings test (before FRA)
-  earningsTestExemptAmount: 24480,
-  earningsTestWithholdRate: 0.50, // $1 for every $2 over limit
-  earningsTestExemptAmountYearOfFRA: 65160,
-  earningsTestWithholdRateYearOfFRA: 1 / 3, // $1 for every $3 over limit
+  // Monthly PIA formula: 90% of average indexed monthly earnings up to the
+  // first bend point, 32% up to the second, 15% above it
+  bendPoint1: 1340,
+  bendPoint2: 8077,
+  // Earnings test, for years before the year of full retirement age
+  earningsTestExemptAmount: 25560,
+  earningsTestWithholdRate: 0.50, // $1 for every $2 over the limit
   // Taxation of benefits thresholds (fixed in nominal dollars by law)
   taxThresholds: {
     single: { tier1: 25000, tier2: 34000 },
     married: { tier1: 32000, tier2: 44000 },
     headOfHousehold: { tier1: 25000, tier2: 34000 },
   } as Record<FilingStatus, { tier1: number; tier2: number }>,
-  // Up to 50% taxable if between tier1 and tier2, up to 85% taxable above tier2
-  tier1TaxablePercent: 0.50,
-  tier2TaxablePercent: 0.85,
-  // Maximum monthly benefit at FRA (2026)
-  maxMonthlyBenefitAtFRA: 4152,
-  // COLA assumption
-  colaAssumption: 0.025, // 2.5% annual COLA
 };
 
 // ---------------------------------------------------------------------------

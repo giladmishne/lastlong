@@ -2,7 +2,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { calculateRMD, getDistributionPeriod, getRMDStartAge } from '@/engine/rmd';
+import {
+  calculateRMD,
+  getDistributionPeriod,
+  getInheritedAccountPayout,
+  getRMDStartAge,
+} from '@/engine/rmd';
 
 describe('getRMDStartAge', () => {
   it('is 72 for those born 1950 or earlier', () => {
@@ -55,5 +60,25 @@ describe('calculateRMD', () => {
     expect(calculateRMD(75, 1_000_000, 1960)).toBe(40_650.41);
     // 500,000 / 20.2 = 24,752.475... -> 24,752.48
     expect(calculateRMD(80, 500_000, 1950)).toBe(24_752.48);
+  });
+});
+
+describe('getInheritedAccountPayout (10-year rule)', () => {
+  it('pays nothing in the year of inheritance', () => {
+    expect(getInheritedAccountPayout(100_000, 0)).toBe(0);
+  });
+
+  it('pays ten level amounts and empties the account in year 10', () => {
+    let balance = 100_000;
+    for (let year = 1; year <= 10; year++) {
+      const payout = getInheritedAccountPayout(balance, year);
+      expect(payout).toBeCloseTo(10_000, 6);
+      balance -= payout;
+    }
+    expect(balance).toBeCloseTo(0, 6);
+  });
+
+  it('pays out anything left after year 10', () => {
+    expect(getInheritedAccountPayout(500, 12)).toBe(500);
   });
 });

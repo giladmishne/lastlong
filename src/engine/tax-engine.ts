@@ -2,7 +2,7 @@
 // Federal & State Tax Engine
 // Pure computation - no external API calls
 //
-// All 2026 tables (brackets, standard deduction, LTCG, NIIT, FICA) come from
+// All tables (brackets, standard deduction, LTCG, NIIT, FICA) come from
 // src/data/tax-brackets.ts — the single source of truth. This module only
 // implements the computation on top of those tables.
 // ============================================================================
@@ -13,6 +13,7 @@ import {
   NIIT_RATE,
   NIIT_THRESHOLDS,
   FICA,
+  CHILD_TAX_CREDIT,
   getStandardDeduction,
   calculateTaxableSSBenefits,
 } from '@/data/tax-brackets';
@@ -21,13 +22,18 @@ import type { FilingStatus, TaxBracket } from '@/data/tax-brackets';
 // ---------------------------------------------------------------------------
 // Inflation indexing
 //
-// The tables in src/data are 2026 tables (today's dollars). Callers pass a
-// cumulative price-level factor (`priceLevel`, 1.0 = today): nominal income is
-// deflated by priceLevel, taxed against the 2026 tables, and the resulting tax
+// The tables in src/data are TABLE_YEAR tables (today's dollars). Callers pass
+// a cumulative price-level factor (`priceLevel`, 1.0 = today): nominal income
+// is deflated by priceLevel, taxed against the tables, and the resulting tax
 // re-inflated to nominal. Exceptions fixed in NOMINAL dollars by law (applied
 // against nominal income, no indexing): SS-benefit taxation thresholds, NIIT
-// thresholds, and the Additional Medicare Tax threshold.
+// thresholds, the Additional Medicare Tax threshold, and the child tax credit
+// phase-out threshold.
 // ---------------------------------------------------------------------------
+
+function roundToCents(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
 
 // ---------------------------------------------------------------------------
 // Marginal Tax Calculation (used for both income and capital gains)
@@ -110,6 +116,25 @@ function calculateNIIT(
 // never lumped against a single cap.
 // ---------------------------------------------------------------------------
 
+/** Net earnings subject to payroll tax: 92.35% of self-employment income. */
+function getPayrollEarnings(wages: number, isSelfEmployment: boolean): number {
+  return Math.max(wages, 0) * (isSelfEmployment ? 0.9235 : 1);
+}
+
+/** One worker's Social Security + Medicare tax; self-employed pay both halves. */
+function getWorkerPayrollTax(
+  wages: number,
+  isSelfEmployment: boolean,
+  priceLevel: number,
+): number {
+  const earnings = getPayrollEarnings(wages, isSelfEmployment);
+  // SS wage base is inflation-indexed
+  const wageBase = FICA.socialSecurityWageCap * priceLevel;
+  const employeeShare =
+    Math.min(earnings, wageBase) * FICA.socialSecurityRate + earnings * FICA.medicareRate;
+  return isSelfEmployment ? employeeShare * 2 : employeeShare;
+}
+
 export function calculateFICA(
   wages: number,
   spouseWages: number,
@@ -118,38 +143,40 @@ export function calculateFICA(
   wagesAreSelfEmployment = false,
   spouseWagesAreSelfEmployment = false,
 ): number {
-  const medicareEarnings =
-    wages * (wagesAreSelfEmployment ? 0.9235 : 1) +
-    spouseWages * (spouseWagesAreSelfEmployment ? 0.9235 : 1);
-  if (medicareEarnings <= 0) return 0;
-
-  // SS wage base is inflation-indexed
-  const wageBase = FICA.socialSecurityWageCap * priceLevel;
-
-  let fica = 0;
-  const workers = [
-    { wages, selfEmployed: wagesAreSelfEmployment },
-    { wages: spouseWages, selfEmployed: spouseWagesAreSelfEmployment },
-  ];
-  for (const worker of workers) {
-    const workerWages = worker.wages * (worker.selfEmployed ? 0.9235 : 1);
-    if (workerWages <= 0) continue;
-    const socialSecurityRate = worker.selfEmployed
-      ? FICA.socialSecurityRate * 2
-      : FICA.socialSecurityRate;
-    const medicareRate = worker.selfEmployed ? FICA.medicareRate * 2 : FICA.medicareRate;
-    fica += Math.min(workerWages, wageBase) * socialSecurityRate;
-    fica += workerWages * medicareRate;
-  }
+  let fica =
+    getWorkerPayrollTax(wages, wagesAreSelfEmployment, priceLevel) +
+    getWorkerPayrollTax(spouseWages, spouseWagesAreSelfEmployment, priceLevel);
 
   // Additional Medicare Tax: on COMBINED wages above the filing-status
   // threshold, which is fixed in nominal dollars by law (not indexed).
+  const medicareEarnings =
+    getPayrollEarnings(wages, wagesAreSelfEmployment) +
+    getPayrollEarnings(spouseWages, spouseWagesAreSelfEmployment);
   const additionalThreshold = FICA.additionalMedicareThreshold[filingStatus];
   if (medicareEarnings > additionalThreshold) {
     fica += (medicareEarnings - additionalThreshold) * FICA.additionalMedicareRate;
   }
 
-  return Math.round(fica * 100) / 100;
+  return roundToCents(fica);
+}
+
+// ---------------------------------------------------------------------------
+// Child Tax Credit
+//
+// Treated as nonrefundable: the refundable part needs earned income and only
+// matters at wages too low to owe income tax.
+// ---------------------------------------------------------------------------
+
+function getChildTaxCredit(
+  childrenUnder17: number,
+  agi: number,
+  filingStatus: FilingStatus,
+  priceLevel: number,
+): number {
+  if (childrenUnder17 <= 0) return 0;
+  const excess = Math.max(agi - CHILD_TAX_CREDIT.phaseoutThreshold[filingStatus], 0);
+  const phaseout = Math.ceil(excess / 1000) * 50;
+  return Math.max(childrenUnder17 * CHILD_TAX_CREDIT.perChild * priceLevel - phaseout, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -157,9 +184,11 @@ export function calculateFICA(
 // ---------------------------------------------------------------------------
 
 export interface TaxBreakdown {
+  /** Income tax on ordinary income, after the child tax credit. */
   federal: number;
   state: number;
   fica: number;
+  /** Tax on long-term gains and qualified dividends, after any leftover child tax credit. */
   capitalGains: number;
   niit: number;
   total: number;
@@ -169,95 +198,11 @@ export interface TaxBreakdown {
   ordinaryIncome: number;
   taxableSocialSecurity: number;
   longTermCapitalGains: number;
+  /** MAGI for the ACA premium subsidy: AGI plus untaxed Social Security. */
+  acaMagi: number;
+  /** MAGI for Medicare IRMAA: AGI (tax-exempt interest is not modeled). */
+  irmaaMagi: number;
 }
-
-export function calculateTotalTax(
-  ordinaryIncome: number,
-  ltcg: number,
-  filingStatus: FilingStatus,
-  stateEffectiveRate: number,
-  wages: number,
-  spouseWages: number,
-  age: number,
-  spouseAge: number | null,
-  priceLevel: number,
-  wagesAreSelfEmployment = false,
-  spouseWagesAreSelfEmployment = false,
-): TaxBreakdown {
-  // Deflate nominal income to today's dollars for the indexed 2026 tables
-  const realOrdinaryIncome = ordinaryIncome / priceLevel;
-  const realLtcg = ltcg / priceLevel;
-
-  // 1. Standard deduction (incl. 65+ additional amounts) applies to ordinary income
-  const standardDeduction = getStandardDeduction(filingStatus, age, spouseAge);
-  const ordinaryTaxableIncome = Math.max(realOrdinaryIncome - standardDeduction, 0);
-
-  // 2. Federal income tax on ordinary income (marginal brackets, re-inflated)
-  const federalIncomeTax =
-    calculateMarginalTax(ordinaryTaxableIncome, FEDERAL_TAX_BRACKETS[filingStatus]) *
-    priceLevel;
-
-  // 3. Capital gains tax (stacked on top of ordinary taxable income).
-  //    Standard deduction not used up by ordinary income offsets gains first.
-  const unusedDeduction = Math.max(standardDeduction - realOrdinaryIncome, 0);
-  const gainsSubjectToTax = Math.max(realLtcg - unusedDeduction, 0);
-  const capitalGainsTax =
-    calculateCapitalGainsTax(ordinaryTaxableIncome, gainsSubjectToTax, filingStatus) *
-    priceLevel;
-
-  // 4. NIIT on investment income (nominal thresholds against nominal income)
-  const agi = ordinaryIncome + ltcg;
-  const niit = calculateNIIT(agi, ltcg, filingStatus);
-
-  // 5. FICA on wages, per worker (not on investment income or retirement withdrawals)
-  const fica = calculateFICA(
-    wages,
-    spouseWages,
-    filingStatus,
-    priceLevel,
-    wagesAreSelfEmployment,
-    spouseWagesAreSelfEmployment,
-  );
-
-  // 6. State tax (simple effective rate on all income)
-  const stateTax = (ordinaryIncome + ltcg) * stateEffectiveRate;
-
-  // 7. Total
-  const total = federalIncomeTax + capitalGainsTax + niit + fica + stateTax;
-
-  // 8. Effective rate
-  const totalIncome = ordinaryIncome + ltcg;
-  const effectiveRate = totalIncome > 0 ? total / totalIncome : 0;
-
-  // 9. Marginal rate - find the bracket the last dollar of ordinary income falls in
-  //    (in today's dollars, matching the indexed brackets)
-  let marginalRate = 0;
-  const brackets = FEDERAL_TAX_BRACKETS[filingStatus];
-  for (const bracket of brackets) {
-    if (ordinaryTaxableIncome > bracket.min) {
-      marginalRate = bracket.rate;
-    }
-  }
-
-  return {
-    federal: Math.round(federalIncomeTax * 100) / 100,
-    state: Math.round(stateTax * 100) / 100,
-    fica: Math.round(fica * 100) / 100,
-    capitalGains: Math.round(capitalGainsTax * 100) / 100,
-    niit: Math.round(niit * 100) / 100,
-    total: Math.round(total * 100) / 100,
-    effectiveRate: Math.round(effectiveRate * 10000) / 10000,
-    marginalRate,
-    ordinaryIncome: Math.round(ordinaryIncome),
-    taxableSocialSecurity: 0, // Set by estimateYearlyTax which has SS context
-    longTermCapitalGains: Math.round(ltcg),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Utility: Estimate taxes for a given year's income mix
-// Used by the projection engine for quick tax estimates
-// ---------------------------------------------------------------------------
 
 export interface YearlyTaxInput {
   /** Primary earner's wages (subject to FICA). */
@@ -269,25 +214,37 @@ export interface YearlyTaxInput {
   /** Whether spouse earnings are net self-employment income. */
   spouseWagesAreSelfEmployment?: boolean;
   /**
-   * Ordinary income that is NOT wages (pension, taxable inherited-IRA
-   * distributions). Taxed as ordinary income but exempt from FICA.
+   * Pensions and inherited retirement account distributions. Ordinary income,
+   * exempt from FICA, taxed by the state at the retirement rate.
    */
   otherOrdinaryIncome: number;
+  /**
+   * Ordinary income that is neither wages nor retirement income: early Roth
+   * earnings, taxable inheritances. Taxed by the state at the regular rate.
+   */
+  nonRetirementOrdinaryIncome?: number;
   /** Traditional (pre-tax) account withdrawals, taxed as ordinary income. */
   traditionalWithdrawal: number;
   /** Total Social Security benefits (taxable portion is computed here). */
   socialSecurity: number;
   /** Realized long-term capital gains. */
   ltcg: number;
+  /** Taxable interest and non-qualified dividends: ordinary income, subject to NIIT. */
+  interestIncome?: number;
+  /** Qualified dividends: taxed at the long-term gains rates, subject to NIIT. */
+  qualifiedDividends?: number;
+  /** Children under 17 at year end, for the child tax credit. */
+  childrenUnder17?: number;
   /**
-   * Pre-tax contributions (traditional 401k + HSA) planned for the year.
-   * One-step approximation: the tax base is reduced by the PLANNED amounts,
-   * while the projection's actual contributions remain capped by after-tax
-   * cash flow. FICA still applies to gross wages.
+   * Pre-tax contributions (traditional 401k + HSA) for the year. They reduce
+   * the income tax base up to total wages; FICA still applies to gross wages.
    */
   preTaxContributions: number;
   filingStatus: FilingStatus;
+  /** State rate on wages, interest, dividends, gains and other non-retirement income. */
   stateEffectiveRate: number;
+  /** State rate on retirement income; defaults to stateEffectiveRate. */
+  stateRetirementRate?: number;
   /** Primary taxpayer's age (for the 65+ additional standard deduction). */
   age: number;
   /** Spouse's age, or null if none. */
@@ -303,67 +260,117 @@ export function estimateYearlyTax(input: YearlyTaxInput): TaxBreakdown {
     wagesAreSelfEmployment = false,
     spouseWagesAreSelfEmployment = false,
     otherOrdinaryIncome,
+    nonRetirementOrdinaryIncome = 0,
     traditionalWithdrawal,
     socialSecurity,
     ltcg,
+    interestIncome = 0,
+    qualifiedDividends = 0,
+    childrenUnder17 = 0,
     preTaxContributions,
     filingStatus,
     stateEffectiveRate,
+    stateRetirementRate = stateEffectiveRate,
     age,
     spouseAge,
     priceLevel,
   } = input;
 
-  // Pre-tax contributions can only shelter earned income
+  // 1. Income composition. Pre-tax contributions can only shelter earned
+  //    income. Self-employed workers deduct the employer-equivalent half of
+  //    their payroll tax (excluding the Additional Medicare Tax).
   const deductibleContributions = Math.min(preTaxContributions, wages + spouseWages);
+  const selfEmploymentDeduction =
+    (wagesAreSelfEmployment ? getWorkerPayrollTax(wages, true, priceLevel) / 2 : 0) +
+    (spouseWagesAreSelfEmployment ? getWorkerPayrollTax(spouseWages, true, priceLevel) / 2 : 0);
 
-  // Self-employed workers may deduct the employer-equivalent half of base SE
-  // tax. Additional Medicare tax is not part of this deduction.
-  const wageBase = FICA.socialSecurityWageCap * priceLevel;
-  const selfEmploymentDeduction = [
-    { wages, enabled: wagesAreSelfEmployment },
-    { wages: spouseWages, enabled: spouseWagesAreSelfEmployment },
-  ].reduce((sum, worker) => {
-    if (!worker.enabled || worker.wages <= 0) return sum;
-    const netEarnings = worker.wages * 0.9235;
-    const baseTax =
-      Math.min(netEarnings, wageBase) * FICA.socialSecurityRate * 2 +
-      netEarnings * FICA.medicareRate * 2;
-    return sum + baseTax / 2;
-  }, 0);
+  const retirementIncome = otherOrdinaryIncome + traditionalWithdrawal;
+  const nonRetirementIncome =
+    wages +
+    spouseWages -
+    deductibleContributions -
+    selfEmploymentDeduction +
+    interestIncome +
+    nonRetirementOrdinaryIncome;
+  const preferentialIncome = ltcg + qualifiedDividends;
 
   // Social Security taxation: thresholds are fixed in nominal dollars by law,
   // so the taxable portion is computed on NOMINAL income (no indexing).
-  const otherIncome =
-    wages +
-    spouseWages -
-    deductibleContributions +
-    otherOrdinaryIncome +
-    traditionalWithdrawal +
-    ltcg -
-    selfEmploymentDeduction;
-  const taxableSS = calculateTaxableSSBenefits(socialSecurity, otherIncome, filingStatus);
-
-  const ordinaryIncome = otherIncome - ltcg + taxableSS;
-
-  const result = calculateTotalTax(
-    ordinaryIncome,
-    ltcg,
+  const taxableSocialSecurity = calculateTaxableSSBenefits(
+    socialSecurity,
+    retirementIncome + nonRetirementIncome + preferentialIncome,
     filingStatus,
-    stateEffectiveRate,
+  );
+  const ordinaryIncome = retirementIncome + nonRetirementIncome + taxableSocialSecurity;
+  const agi = ordinaryIncome + preferentialIncome;
+
+  // 2. Federal income tax on ordinary income after the standard deduction
+  //    (incl. 65+ amounts), in today's dollars against the indexed tables
+  const brackets = FEDERAL_TAX_BRACKETS[filingStatus];
+  const realOrdinaryIncome = ordinaryIncome / priceLevel;
+  const standardDeduction = getStandardDeduction(filingStatus, age, spouseAge);
+  const ordinaryTaxableIncome = Math.max(realOrdinaryIncome - standardDeduction, 0);
+  const federalIncomeTax = calculateMarginalTax(ordinaryTaxableIncome, brackets) * priceLevel;
+
+  // 3. Gains and qualified dividends stack on top of ordinary taxable income.
+  //    Standard deduction not used up by ordinary income offsets them first.
+  const unusedDeduction = Math.max(standardDeduction - realOrdinaryIncome, 0);
+  const capitalGainsTax =
+    calculateCapitalGainsTax(
+      ordinaryTaxableIncome,
+      preferentialIncome / priceLevel - unusedDeduction,
+      filingStatus,
+    ) * priceLevel;
+
+  // 4. The child tax credit offsets both parts of the income tax
+  const childTaxCredit = getChildTaxCredit(childrenUnder17, agi, filingStatus, priceLevel);
+  const federal = Math.max(federalIncomeTax - childTaxCredit, 0);
+  const capitalGains = Math.max(
+    capitalGainsTax - Math.max(childTaxCredit - federalIncomeTax, 0),
+    0,
+  );
+
+  // 5. NIIT on investment income (nominal thresholds against nominal income)
+  const niit = calculateNIIT(agi, preferentialIncome + interestIncome, filingStatus);
+
+  // 6. FICA on wages, per worker (not on investment income or retirement withdrawals)
+  const fica = calculateFICA(
     wages,
     spouseWages,
-    age,
-    spouseAge,
+    filingStatus,
     priceLevel,
     wagesAreSelfEmployment,
     spouseWagesAreSelfEmployment,
   );
 
-  // Enrich with SS-aware income composition
-  result.taxableSocialSecurity = Math.round(taxableSS);
-  result.ordinaryIncome = Math.round(ordinaryIncome);
-  result.longTermCapitalGains = Math.round(ltcg);
+  // 7. State tax: flat effective rates, one for retirement income and one for
+  //    the rest. Social Security is excluded: most states never tax it and the
+  //    others exempt it at moderate incomes.
+  const state =
+    (nonRetirementIncome + preferentialIncome) * stateEffectiveRate +
+    retirementIncome * stateRetirementRate;
 
-  return result;
+  const total = federal + capitalGains + niit + fica + state;
+
+  // Bracket the last dollar of ordinary income falls in
+  let marginalRate = 0;
+  for (const bracket of brackets) {
+    if (ordinaryTaxableIncome > bracket.min) marginalRate = bracket.rate;
+  }
+
+  return {
+    federal: roundToCents(federal),
+    state: roundToCents(state),
+    fica,
+    capitalGains: roundToCents(capitalGains),
+    niit: roundToCents(niit),
+    total: roundToCents(total),
+    effectiveRate: agi > 0 ? Math.round((total / agi) * 10000) / 10000 : 0,
+    marginalRate,
+    ordinaryIncome: Math.round(ordinaryIncome),
+    taxableSocialSecurity: Math.round(taxableSocialSecurity),
+    longTermCapitalGains: Math.round(ltcg),
+    acaMagi: agi + socialSecurity - taxableSocialSecurity,
+    irmaaMagi: agi,
+  };
 }

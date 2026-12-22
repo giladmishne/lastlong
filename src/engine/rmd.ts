@@ -96,6 +96,9 @@ export function getDistributionPeriod(age: number): number {
 // The first RMD can be delayed until April 1 of the year after reaching
 // the RMD start age, but then two RMDs would be taken that year.
 // For simplicity, we assume RMDs are taken in the year they're due.
+//
+// A surviving spouse can treat the inherited account as their own: after a
+// death, pass the SURVIVOR's age and birth year.
 // ---------------------------------------------------------------------------
 
 export function calculateRMD(
@@ -122,3 +125,28 @@ export function calculateRMD(
   return Math.round(rmd * 100) / 100;
 }
 
+// ---------------------------------------------------------------------------
+// Inherited Retirement Accounts (Non-Spouse Beneficiary)
+//
+// The account must be empty by the end of the 10th year after the year of
+// death. Level payouts over those 10 years spread the tax, and also cover the
+// yearly minimum that applies when the original owner had started RMDs.
+// Payouts are ordinary income, with no 10% early-withdrawal penalty at any age.
+// ---------------------------------------------------------------------------
+
+const INHERITED_PAYOUT_YEARS = 10;
+
+/**
+ * This year's payout from an inherited retirement account.
+ *
+ * @param balance - Current balance of the inherited account
+ * @param yearsSinceInheritance - 0 in the year of inheritance, when nothing is due
+ */
+export function getInheritedAccountPayout(
+  balance: number,
+  yearsSinceInheritance: number,
+): number {
+  if (balance <= 0 || yearsSinceInheritance <= 0) return 0;
+  const payoutsLeft = Math.max(INHERITED_PAYOUT_YEARS + 1 - yearsSinceInheritance, 1);
+  return balance / payoutsLeft;
+}
