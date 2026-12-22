@@ -188,6 +188,14 @@ describe('state tax', () => {
     expect(getStateRetirementTaxRate('California')).toBeCloseTo(average, 3);
   });
 
+  it('applies the higher rate before the state\'s qualifying age', () => {
+    expect(getStateRetirementTaxRate('Georgia', 61)).toBe(0.037);
+    expect(getStateRetirementTaxRate('Georgia', 62)).toBe(0);
+    expect(getStateRetirementTaxRate('MS', 45)).toBeGreaterThan(0.02);
+    expect(getStateRetirementTaxRate('IL', 45)).toBe(0); // exempt at any age
+    expect(getStateRetirementTaxRate('NC', 45)).toBe(getStateRetirementTaxRate('NC'));
+  });
+
   it('returns 0 for unknown states', () => {
     expect(getStateTaxRate('Elsewhere')).toBe(0);
     expect(getStateRetirementTaxRate('')).toBe(0);
