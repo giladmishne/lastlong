@@ -980,6 +980,10 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
   const expectedRealReturn = getExpectedRealReturn(plan);
   const healthcareCategories = expenses.categories.filter(isHealthcareCategory);
   const isExpansionState = isMedicaidExpansionState(personal.stateOfResidence);
+  const children = plan.children.map((child, i) => ({
+    ...child,
+    name: child.name || `Child ${i + 1}`,
+  }));
   const collegeNoted = new Set<string>();
 
   const years = yearIndexes.map((yearIdx): PlanYear => {
@@ -1057,7 +1061,7 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
     // While anyone works, healthcare is what the user entered for it. Once
     // retired it is the user's retirement amount, or modeled. An entered amount
     // is taken as HSA-eligible from 65; before then it is mostly premiums.
-    const childAges = plan.children.map((c) => c.age + yearIdx).filter((a) => a < 26);
+    const childAges = children.map((c) => c.age + yearIdx).filter((a) => a < 26);
     const adults = (primaryAlive ? 1 : 0) + (spouseAlive ? 1 : 0);
     const retiredHealthcare =
       expenses.retirementHealthcareOverride != null
@@ -1078,7 +1082,7 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
       ? retiredHealthcare
       : getEnteredHealthcareCosts(sumCategories(healthcareCategories, yearIdx, priceIndex), false);
 
-    const education = getEducation(plan.children, yearIdx, priceIndex);
+    const education = getEducation(children, yearIdx, priceIndex);
     for (const childName of education.childrenInCollege) {
       if (!collegeNoted.has(childName)) {
         collegeNoted.add(childName);
@@ -1087,7 +1091,7 @@ export function buildSchedule(plan: FirePlan): PlanSchedule {
     }
 
     // Child post-college support
-    const childSupport = calculateChildSupportCosts(plan.children, yearIdx, priceIndex);
+    const childSupport = calculateChildSupportCosts(children, yearIdx, priceIndex);
     events.push(...childSupport.events);
 
     // One-off expenses

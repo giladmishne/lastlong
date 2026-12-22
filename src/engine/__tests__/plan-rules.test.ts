@@ -629,6 +629,20 @@ describe('children', () => {
     expect(rows.get(52)!.lumpSumAdditions).toBe(0);
   });
 
+  it('names unnamed children by their position in event text', () => {
+    const rows = rowsByAge(worker(40, (p) => {
+      p.children = [
+        child({ id: 'a', name: '', age: 17, collegeType: 'inStatePublic', carHelp: 5_000 }),
+        child({ id: 'b', name: '', age: 17, collegeType: 'inStatePublic' }),
+        child({ id: 'c', name: 'Kim', age: 17, collegeType: 'inStatePublic' }),
+      ];
+    }));
+    expect(rows.get(41)!.events).toEqual([
+      'Child 1 in college', 'Child 2 in college', 'Kim in college',
+    ]);
+    expect(rows.get(46)!.events).toContain('Child 1: car help $5,000');
+  });
+
   it('pays wedding help at 28 even when support has ended', () => {
     const rows = rowsByAge(worker(40, (p) => {
       p.children = [child({ age: 20, weddingHelp: 20_000, supportEndAge: 24 })];
