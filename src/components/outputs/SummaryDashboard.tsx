@@ -1,137 +1,118 @@
 'use client';
 
 import { useMemo } from 'react';
-import {
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  PiggyBank,
-  AlertTriangle,
-  Target,
-  Wallet,
-} from 'lucide-react';
+import { AlertTriangle, DollarSign, Lightbulb, PiggyBank, Target, Wallet } from 'lucide-react';
+import type { FirePlan, SimulationResult } from '../../engine/types';
 import { usePlanStore } from '../../store/plan-store';
-import type { YearProjection } from '../../engine/types';
-import { fmtCompact, fmtFull } from './format';
+import { useViewStore } from '../../store/view-store';
+import { buildAdvice } from './advice';
+import { BASIS_LABEL, endingToBasis, toBasis } from './dollars';
+import { fmtChance, fmtCompact, fmtFull } from './format';
+import {
+  ageLabel,
+  firstUnfundedYear,
+  isMonteCarlo,
+  medianShortfallYear,
+  meetsTarget,
+} from './outcome';
+import { describeLivingSpending } from './living-spending';
+import { deriveRiskFlags } from './risk-flags';
+import { buildScenarios } from './scenarios';
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Headline
 // ---------------------------------------------------------------------------
 
-function scoreColor(rate: number): string {
-  if (rate >= 0.8) return 'text-emerald-600';
-  if (rate >= 0.6) return 'text-amber-500';
-  return 'text-red-600';
+const TONES = {
+  good: { text: 'text-emerald-700', box: 'bg-emerald-50 border-emerald-200' },
+  fair: { text: 'text-amber-700', box: 'bg-amber-50 border-amber-200' },
+  poor: { text: 'text-red-700', box: 'bg-red-50 border-red-200' },
+};
+
+function rating(successRate: number): { label: string; tone: keyof typeof TONES } {
+  const pct = Math.round(successRate * 100);
+  if (pct >= 95) return { label: 'Excellent', tone: 'good' };
+  if (meetsTarget(successRate)) return { label: 'Strong', tone: 'good' };
+  if (pct >= 60) return { label: 'Moderate', tone: 'fair' };
+  if (pct >= 40) return { label: 'At Risk', tone: 'poor' };
+  return { label: 'Unlikely', tone: 'poor' };
 }
 
-function scoreBg(rate: number): string {
-  if (rate >= 0.8) return 'bg-emerald-50 border-emerald-200';
-  if (rate >= 0.6) return 'bg-amber-50 border-amber-200';
-  return 'bg-red-50 border-red-200';
-}
+function Headline({ result, plan }: { result: SimulationResult; plan: FirePlan }) {
+  const { lifeExpectancy } = plan.personal;
+  const endAge = ageLabel(result.projections[result.projections.length - 1], lifeExpectancy);
 
-function scoreLabel(rate: number): string {
-  if (rate >= 0.95) return 'Excellent';
-  if (rate >= 0.8) return 'Strong';
-  if (rate >= 0.6) return 'Moderate';
-  if (rate >= 0.4) return 'At Risk';
-  return 'Unlikely';
-}
-
-// ---------------------------------------------------------------------------
-// Risk flag derivation
-// ---------------------------------------------------------------------------
-
-function deriveRiskFlags(projections: YearProjection[]): string[] {
-  const flags: string[] = [];
-
-  // Find max child-related expenses
-  let maxChildYear: YearProjection | null = null;
-  let maxChildCost = 0;
-  for (const yr of projections) {
-    const childTotal = yr.childEducation + yr.childSupport;
-    if (childTotal > maxChildCost) {
-      maxChildCost = childTotal;
-      maxChildYear = yr;
+  let headline: string;
+  let label: string;
+  let detail: string;
+  let tone: keyof typeof TONES;
+  if (isMonteCarlo(result)) {
+    const shortfall = medianShortfallYear(result);
+    headline = fmtChance(result.successRate);
+    ({ label, tone } = rating(result.successRate));
+    detail = `chance your money lasts to ${endAge}, across simulated markets.`;
+    if (shortfall && !meetsTarget(result.successRate)) {
+      detail += ` When it falls short, half the time that happens by ${ageLabel(shortfall, lifeExpectancy)}.`;
     }
-  }
-  if (maxChildYear && maxChildCost > 20_000) {
-    flags.push(
-      `Peak child-related costs of ${fmtFull(maxChildCost)}/yr at age ${maxChildYear.age} — plan for this phase`,
-    );
-  }
-
-  // Healthcare costs before Medicare (age 65)
-  const preMedicareHealthcare = projections
-    .filter((yr) => yr.age < 65 && yr.isRetired)
-    .reduce((sum, yr) => sum + yr.healthcare, 0);
-  if (preMedicareHealthcare > 50_000) {
-    flags.push(
-      `Pre-Medicare healthcare totals ${fmtFull(preMedicareHealthcare)} — consider an ACA plan or HSA strategy`,
-    );
+  } else {
+    // One path with fixed returns has a yes/no answer, not a probability
+    const unfunded = firstUnfundedYear(result.projections);
+    headline = unfunded ? 'No' : 'Yes';
+    tone = unfunded ? 'poor' : 'good';
+    label = unfunded
+      ? `Money runs short at ${ageLabel(unfunded, lifeExpectancy)}`
+      : `Money lasts to ${endAge}`;
+    detail =
+      'if returns are the same every year. Real markets vary, so switch to Monte Carlo in Assumptions to see the odds.';
   }
 
-  // Years where portfolio declines significantly
-  const declineYears = projections.filter(
-    (yr) => yr.portfolioEnd < yr.portfolioStart * 0.9 && yr.isRetired,
+  return (
+    <div className={`flex flex-col items-center justify-center rounded-xl border-2 p-6 text-center ${TONES[tone].box}`}>
+      <h3 className="text-sm font-medium uppercase tracking-wider text-gray-600">Will I Make It?</h3>
+      <p className={`mt-1 text-6xl font-extrabold tabular-nums ${TONES[tone].text}`}>{headline}</p>
+      <p className={`mt-1 text-sm font-semibold ${TONES[tone].text}`}>{label}</p>
+      <p className="mt-2 max-w-sm text-xs text-gray-600">{detail}</p>
+    </div>
   );
-  if (declineYears.length > 3) {
-    flags.push(
-      `Portfolio drops >10% in ${declineYears.length} retirement years — review withdrawal rate`,
-    );
-  }
+}
 
-  // Stress events present
-  const stressYears = projections.filter((yr) => yr.stressEventCosts > 0);
-  if (stressYears.length > 0) {
-    const totalStress = stressYears.reduce(
-      (s, yr) => s + yr.stressEventCosts,
-      0,
-    );
-    flags.push(
-      `Stress events total ${fmtFull(totalStress)} — ensure adequate emergency reserves`,
-    );
-  }
+// ---------------------------------------------------------------------------
+// What would help
+// ---------------------------------------------------------------------------
 
-  // One-off expenses cluster
-  const oneOffTotal = projections.reduce(
-    (s, yr) => s + yr.oneOffExpenses,
-    0,
+/** For weak plans only: the tested changes that help most. */
+function WhatWouldHelp({ plan }: { plan: FirePlan }) {
+  const run = useViewStore((s) => s.scenarioRun);
+  const scenarios = useMemo(() => buildScenarios(plan), [plan]);
+  const current = run?.plan === plan ? run : null;
+  // The comparison further down the page reports the error
+  if (current?.error) return null;
+
+  const advice =
+    current?.outcomes.length === scenarios.length
+      ? buildAdvice(scenarios, current.outcomes, plan.assumptions.simulationMethod === 'monteCarlo')
+      : null;
+
+  return (
+    <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-gray-800" aria-live="polite">
+      <h3 className="mb-2 flex items-center gap-2 font-semibold text-blue-900">
+        <Lightbulb aria-hidden className="h-5 w-5 text-blue-600" />
+        What would help most
+      </h3>
+      {advice === null ? (
+        <p>Testing a few changes to your plan&hellip;</p>
+      ) : (
+        <>
+          <ul className="list-disc space-y-1 pl-5">
+            {advice.items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          {advice.closing && <p className="mt-2">{advice.closing}</p>}
+        </>
+      )}
+    </div>
   );
-  if (oneOffTotal > 100_000) {
-    flags.push(
-      `One-off expenses total ${fmtFull(oneOffTotal)} over the plan horizon`,
-    );
-  }
-
-  // Years where total tax rate exceeds 35%
-  const highTaxYears = projections.filter(
-    (yr) => yr.effectiveTaxRate > 0.35 && yr.totalIncome > 0,
-  );
-  if (highTaxYears.length > 5) {
-    flags.push(
-      `Effective tax rate exceeds 35% in ${highTaxYears.length} years — explore Roth conversions or tax-loss harvesting`,
-    );
-  }
-
-  // Portfolio goes to zero
-  const firstUnfundedYear = projections.find((yr) => yr.unfundedExpenses > 0);
-  if (firstUnfundedYear) {
-    flags.push(
-      `Expenses first go unfunded at age ${firstUnfundedYear.age} (${fmtFull(firstUnfundedYear.unfundedExpenses)} shortfall)`,
-    );
-  }
-
-  const zeroYear = projections.find(
-    (yr) => yr.portfolioEnd <= 0 && yr.isRetired,
-  );
-  if (zeroYear) {
-    flags.push(
-      `Portfolio depleted at age ${zeroYear.age} — consider delaying retirement or reducing spending`,
-    );
-  }
-
-  return flags;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,171 +122,111 @@ function deriveRiskFlags(projections: YearProjection[]): string[] {
 export default function SummaryDashboard() {
   const result = usePlanStore((s) => s.result);
   const plan = usePlanStore((s) => s.plan);
+  const basis = useViewStore((s) => s.basis);
+  if (!result) return null;
 
-  const metrics = useMemo(() => {
-    if (!result) return null;
+  const { projections } = result;
+  const last = projections[projections.length - 1];
+  const retirementYear = projections.find((yr) => yr.isRetired);
+  const inRetirement = (amount: number) =>
+    retirementYear ? toBasis(amount, retirementYear.priceIndex, basis) : null;
 
-    const projections = result.projections;
-    const first = projections[0];
-    const retirementYear = projections.find((yr) => yr.isRetired);
-    const lastYear = projections[projections.length - 1];
-
-    // Current net worth = first year portfolio start
-    const currentNetWorth = first?.portfolioStart ?? 0;
-
-    // Portfolio at retirement
-    const portfolioAtRetirement = retirementYear?.portfolioStart ?? 0;
-
-    // Annual retirement income (first full retirement year)
-    const retirementIncome = retirementYear
+  const currentPortfolio = projections[0].portfolioStart;
+  const portfolioAtRetirement = inRetirement(retirementYear?.portfolioStart ?? 0);
+  const retirementIncome = inRetirement(
+    retirementYear
       ? retirementYear.socialSecurity +
-        retirementYear.spouseSocialSecurity +
-        retirementYear.pension +
-        retirementYear.investmentIncome
-      : 0;
-
-    // Years to FI
-    const yearsToFI =
-      result.fireAge !== null ? result.fireAge - plan.personal.age : null;
-
-    return {
-      currentNetWorth,
-      portfolioAtRetirement,
-      retirementIncome,
-      medianEnding: result.medianEndingPortfolio,
-      yearsToFI,
-      lastAge: lastYear?.age ?? plan.personal.lifeExpectancy,
-      riskFlags: deriveRiskFlags(projections),
-    };
-  }, [result, plan.personal.age, plan.personal.lifeExpectancy]);
-
-  // -- Empty state --
-  if (!result) {
-    return (
-      <div className="rounded-xl border border-gray-200 bg-white p-8 text-center">
-        <Target className="mx-auto mb-3 h-12 w-12 text-gray-300" />
-        <h2 className="text-lg font-semibold text-gray-700">
-          No Results Yet
-        </h2>
-        <p className="mt-1 text-sm text-gray-500">
-          Fill in your plan details and hit Calculate to see your FIRE
-          projection.
-        </p>
-      </div>
-    );
-  }
-
-  if (!metrics) return null;
-
-  const successPct = Math.round(result.successRate * 100);
+          retirementYear.spouseSocialSecurity +
+          retirementYear.pension +
+          retirementYear.investmentIncome
+      : 0,
+  );
+  const ending = endingToBasis(result.medianEndingPortfolio, result, basis);
+  const yearsToFI = result.fireAge === null ? null : result.fireAge - plan.personal.age;
+  const livingSpending = describeLivingSpending(projections, plan, basis);
+  const riskFlags = deriveRiskFlags(projections, basis, plan.personal.lifeExpectancy);
 
   return (
-    <section className="space-y-6">
-      {/* ── Hero Score + FIRE Age ────────────────────────────────────── */}
+    <section aria-label="Summary" className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2">
-        {/* Success Score */}
-        <div
-          className={`flex flex-col items-center justify-center rounded-xl border-2 p-6 ${scoreBg(result.successRate)}`}
-        >
-          <span className="text-sm font-medium uppercase tracking-wider text-gray-500">
-            Will I Make It?
-          </span>
-          <span
-            className={`mt-1 text-6xl font-extrabold tabular-nums ${scoreColor(result.successRate)}`}
-          >
-            {successPct}%
-          </span>
-          <span
-            className={`mt-1 text-sm font-semibold ${scoreColor(result.successRate)}`}
-          >
-            {scoreLabel(result.successRate)}
-          </span>
-          <span className="mt-2 text-xs text-gray-500">
-            probability of not running out of money
-          </span>
-        </div>
+        <Headline result={result} plan={plan} />
 
-        {/* FIRE Age */}
-        <div className="flex flex-col items-center justify-center rounded-xl border border-blue-200 bg-blue-50 p-6">
-          <span className="text-sm font-medium uppercase tracking-wider text-gray-500">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-blue-200 bg-blue-50 p-6 text-center">
+          <h3 className="text-sm font-medium uppercase tracking-wider text-gray-600">
             Financial Independence Age
-          </span>
-          {result.fireAge !== null ? (
+          </h3>
+          {yearsToFI !== null ? (
             <>
-              <span className="mt-1 text-6xl font-extrabold tabular-nums text-blue-700">
+              <p className="mt-1 text-6xl font-extrabold tabular-nums text-blue-700">
                 {result.fireAge}
-              </span>
-              <span className="mt-1 text-sm text-blue-600">
-                {metrics.yearsToFI !== null && metrics.yearsToFI > 0
-                  ? `${metrics.yearsToFI} years from now`
-                  : 'Already FI!'}
-              </span>
+              </p>
+              <p className="mt-1 text-sm text-blue-700">
+                {yearsToFI > 0 ? `${yearsToFI} years from now` : 'Already there'}
+              </p>
             </>
           ) : (
             <>
-              <span className="mt-1 text-4xl font-bold text-gray-400">
-                N/A
-              </span>
-              <span className="mt-1 text-sm text-gray-500">
-                FI not reached within plan horizon
-              </span>
+              <p className="mt-1 text-4xl font-bold text-gray-600">Not reached</p>
+              <p className="mt-1 text-sm text-gray-600">within this plan</p>
             </>
           )}
         </div>
       </div>
 
-      {/* ── Key Metrics Grid ─────────────────────────────────────────── */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <MetricCard
-          icon={<Wallet className="h-5 w-5 text-blue-500" />}
-          label="Current Net Worth"
-          value={fmtCompact(metrics.currentNetWorth, 'fixed')}
-          sub={fmtFull(metrics.currentNetWorth)}
-        />
-        <MetricCard
-          icon={<PiggyBank className="h-5 w-5 text-emerald-500" />}
-          label="Portfolio at Retirement"
-          value={fmtCompact(metrics.portfolioAtRetirement, 'fixed')}
-          sub={fmtFull(metrics.portfolioAtRetirement)}
-        />
-        <MetricCard
-          icon={<DollarSign className="h-5 w-5 text-amber-500" />}
-          label="Annual Retirement Income"
-          value={fmtCompact(metrics.retirementIncome, 'fixed')}
-          sub={`${fmtFull(metrics.retirementIncome)}/yr`}
-        />
-        <MetricCard
-          icon={
-            result.medianEndingPortfolio >= metrics.currentNetWorth ? (
-              <TrendingUp className="h-5 w-5 text-emerald-500" />
-            ) : (
-              <TrendingDown className="h-5 w-5 text-red-500" />
-            )
-          }
-          label="Median Ending Portfolio"
-          value={fmtCompact(result.medianEndingPortfolio, 'fixed')}
-          sub={`At age ${metrics.lastAge}`}
-        />
+      {livingSpending && (
+        <div className="rounded-xl border border-gray-300 bg-white p-4 text-sm text-gray-800">
+          <h3 className="font-semibold text-gray-900">Your living spending will vary</h3>
+          <p className="mt-1">
+            Your withdrawal strategy raises and cuts living spending as the portfolio changes. So
+            success here means the bills were paid, not that spending held up.
+          </p>
+          <p className="mt-1">
+            {livingSpending} Poor markets would push it lower. Amounts are in {BASIS_LABEL[basis]}.
+          </p>
+        </div>
+      )}
+
+      {!meetsTarget(result.successRate) && <WhatWouldHelp plan={plan} />}
+
+      <div>
+        <p className="mb-2 text-xs text-gray-600">Amounts in {BASIS_LABEL[basis]}</p>
+        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard
+            icon={<Wallet aria-hidden className="h-5 w-5 text-blue-500" />}
+            label="Portfolio Now"
+            amount={currentPortfolio}
+            sub="Not counting your home"
+          />
+          <MetricCard
+            icon={<PiggyBank aria-hidden className="h-5 w-5 text-emerald-500" />}
+            label="Portfolio at Retirement"
+            amount={portfolioAtRetirement}
+            sub={retirementYear ? `At age ${retirementYear.age}, with average returns` : 'No retirement in this plan'}
+          />
+          <MetricCard
+            icon={<DollarSign aria-hidden className="h-5 w-5 text-amber-500" />}
+            label="First-Year Retirement Income"
+            amount={retirementIncome}
+            sub="Before tax, including withdrawals"
+          />
+          <MetricCard
+            icon={<Target aria-hidden className="h-5 w-5 text-blue-500" />}
+            label={isMonteCarlo(result) ? 'Median Ending Portfolio' : 'Ending Portfolio'}
+            amount={ending}
+            sub={`At ${ageLabel(last, plan.personal.lifeExpectancy)}`}
+          />
+        </dl>
       </div>
 
-      {/* ── Risk Flags ───────────────────────────────────────────────── */}
-      {metrics.riskFlags.length > 0 && (
+      {riskFlags.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <div className="mb-2 flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-600" />
-            <h3 className="text-sm font-semibold text-amber-800">
-              Risk Flags
-            </h3>
-          </div>
-          <ul className="space-y-1">
-            {metrics.riskFlags.map((flag, i) => (
-              <li
-                key={i}
-                className="flex items-start gap-2 text-sm text-amber-900"
-              >
-                <span className="mt-0.5 block h-1.5 w-1.5 flex-shrink-0 rounded-full bg-amber-500" />
-                {flag}
-              </li>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-amber-900">
+            <AlertTriangle aria-hidden className="h-5 w-5 text-amber-600" />
+            Things to Watch
+          </h3>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900">
+            {riskFlags.map((flag) => (
+              <li key={flag}>{flag}</li>
             ))}
           </ul>
         </div>
@@ -314,31 +235,28 @@ export default function SummaryDashboard() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Metric Card sub-component
-// ---------------------------------------------------------------------------
-
-function MetricCard({
-  icon,
-  label,
-  value,
-  sub,
-}: {
+function MetricCard({ icon, label, amount, sub }: {
   icon: React.ReactNode;
   label: string;
-  value: string;
+  /** null = not applicable to this plan. */
+  amount: number | null;
   sub: string;
 }) {
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
-      <div className="mb-1 flex items-center gap-2">
+      <dt className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-gray-600">
         {icon}
-        <span className="text-xs font-medium uppercase tracking-wider text-gray-500">
-          {label}
-        </span>
-      </div>
-      <p className="text-2xl font-bold text-gray-900">{value}</p>
-      <p className="text-xs text-gray-500">{sub}</p>
+        {label}
+      </dt>
+      <dd>
+        <p className="text-2xl font-bold text-gray-900">
+          {amount === null ? 'N/A' : fmtCompact(amount)}
+        </p>
+        <p className="text-xs text-gray-600">
+          {amount !== null && Math.abs(amount) >= 1_000 && `${fmtFull(amount)}. `}
+          {sub}
+        </p>
+      </dd>
     </div>
   );
 }
