@@ -1,56 +1,57 @@
 import type { YearProjection } from '../../engine/types';
+import type { DollarBasis } from '../../store/view-store';
+import { eventText } from './dollars';
+import { firstUnfundedYear } from './outcome';
 
 export interface EventMarker {
   age: number;
-  /** Event text, truncated to fit chart annotation labels. */
-  label: string;
+  text: string;
   color: string;
-  /** The projection year the marker belongs to. */
-  projection: YearProjection;
 }
 
-/** Substring match for projection-log events worth annotating on charts. */
-function isKeyEvent(ev: string): boolean {
-  return (
-    ev.includes('retired') || ev.includes('Retired') ||
-    ev.includes('Social Security') ||
-    ev.includes('college') || ev.includes('College') ||
-    ev.includes('Recession') || ev.includes('recession') ||
-    ev.includes('AI') || ev.includes('Pandemic') || ev.includes('pandemic') ||
-    ev.includes('Stagflation') || ev.includes('Bear Market') ||
-    ev.includes('Health Crisis') || ev.includes('Housing') ||
-    ev.includes('Inheritance') || ev.includes('inheritance') ||
-    ev.includes('Financial Independence') ||
-    ev.includes('RMD') ||
-    ev.includes('income reduced') || ev.includes('Income changed')
-  );
-}
+const KEY_EVENTS = [
+  / begins$/, // stress events
+  /income reduced/,
+  /^Income changed/,
+  /retired/i,
+  /Social Security/,
+  /in college$/,
+  /^Inheritance:/,
+  /^Downsized home/,
+  /^RMDs begin /,
+  /Financial Independence/,
+  /passes \(life expectancy\)/,
+];
+
+const ADVERSE = [/ begins$/, /income reduced/];
+const WINDFALL = [/^Inheritance:/, /Financial Independence/];
+
+const matches = (patterns: RegExp[], event: string) => patterns.some((p) => p.test(event));
 
 /**
- * Extract chart-annotation markers from the projections' event logs: the first
- * key event per age, colored red for adverse events (market shocks, income
- * loss, housing shocks), green for windfalls (inheritance, FI), indigo
- * otherwise.
+ * Events worth numbering on the charts, one marker per age: red for adverse
+ * events, green for windfalls, indigo otherwise.
  */
-export function extractEventMarkers(projections: YearProjection[]): EventMarker[] {
-  const markers: EventMarker[] = [];
-  const seen = new Set<number>();
-  for (const yr of projections) {
-    if (seen.has(yr.age)) continue;
-    for (const ev of yr.events) {
-      if (!isKeyEvent(ev)) continue;
-      const isNegative = ev.includes('reduced') || ev.includes('Recession') ||
-        ev.includes('recession') || ev.includes('AI') || ev.includes('Pandemic') ||
-        ev.includes('Stagflation') || ev.includes('Bear') || ev.includes('Crisis') ||
-        ev.includes('Housing');
-      const isPositive = ev.includes('Inheritance') || ev.includes('inheritance') ||
-        ev.includes('Financial Independence');
-      const color = isNegative ? '#ef4444' : isPositive ? '#10b981' : '#6366f1';
-      const label = ev.length > 25 ? ev.slice(0, 22) + '...' : ev;
-      markers.push({ age: yr.age, label, color, projection: yr });
-      seen.add(yr.age);
-      break;
-    }
-  }
-  return markers;
+export function extractEventMarkers(
+  projections: YearProjection[],
+  basis: DollarBasis,
+): EventMarker[] {
+  const unfundedAge = firstUnfundedYear(projections)?.age;
+  return projections.flatMap((yr) => {
+    const events = yr.events.filter((event) => matches(KEY_EVENTS, event));
+    const shortfall = yr.age === unfundedAge;
+    if (events.length === 0 && !shortfall) return [];
+    const adverse = shortfall || events.some((event) => matches(ADVERSE, event));
+    const windfall = events.some((event) => matches(WINDFALL, event));
+    return [
+      {
+        age: yr.age,
+        text: [
+          ...events.map((event) => eventText(event, yr.priceIndex, basis)),
+          ...(shortfall ? ['Expenses first go unfunded'] : []),
+        ].join('; '),
+        color: adverse ? '#dc2626' : windfall ? '#047857' : '#4f46e5',
+      },
+    ];
+  });
 }

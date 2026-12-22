@@ -10,148 +10,9 @@ import {
   Loader2,
 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
-import { fmtFull, fmtPct } from './format';
-
-// ---------------------------------------------------------------------------
-// CSV generation
-// ---------------------------------------------------------------------------
-
-function generateCSV(
-  projections: Array<{
-    year: number;
-    age: number;
-    earnedIncome: number;
-    spouseEarnedIncome: number;
-    socialSecurity: number;
-    spouseSocialSecurity: number;
-    pension: number;
-    investmentIncome: number;
-    totalIncome: number;
-    livingExpenses: number;
-    housing: number;
-    healthcare: number;
-    childEducation: number;
-    childSupport: number;
-    oneOffExpenses: number;
-    totalExpenses: number;
-    unfundedExpenses: number;
-    totalTax: number;
-    effectiveTaxRate: number;
-    portfolioEnd: number;
-    portfolioEndReal: number;
-    events: string[];
-  }>,
-): string {
-  const headers = [
-    'Year',
-    'Age',
-    'Earned Income',
-    'Spouse Income',
-    'Social Security',
-    'Spouse SS',
-    'Pension',
-    'Investment Income',
-    'Total Income',
-    'Living Expenses',
-    'Housing',
-    'Healthcare',
-    'Child Education',
-    'Child Support',
-    'One-Off Expenses',
-    'Total Expenses',
-    'Unfunded Expenses',
-    'Total Tax',
-    'Effective Tax Rate',
-    'Portfolio (Nominal)',
-    'Portfolio (Real)',
-    'Events',
-  ];
-
-  const rows = projections.map((yr) =>
-    [
-      yr.year,
-      yr.age,
-      yr.earnedIncome,
-      yr.spouseEarnedIncome,
-      yr.socialSecurity,
-      yr.spouseSocialSecurity,
-      yr.pension,
-      yr.investmentIncome,
-      yr.totalIncome,
-      yr.livingExpenses,
-      yr.housing,
-      yr.healthcare,
-      yr.childEducation,
-      yr.childSupport,
-      yr.oneOffExpenses,
-      yr.totalExpenses,
-      yr.unfundedExpenses,
-      yr.totalTax,
-      (yr.effectiveTaxRate * 100).toFixed(1) + '%',
-      yr.portfolioEnd,
-      yr.portfolioEndReal,
-      // Quote the events field and escape embedded double quotes (event text
-      // can contain user-provided names)
-      `"${yr.events.join('; ').replace(/"/g, '""')}"`,
-    ].join(','),
-  );
-
-  return [headers.join(','), ...rows].join('\n');
-}
-
-// ---------------------------------------------------------------------------
-// Text summary generation
-// ---------------------------------------------------------------------------
-
-function generateSummary(
-  result: NonNullable<ReturnType<typeof usePlanStore.getState>['result']>,
-  plan: ReturnType<typeof usePlanStore.getState>['plan'],
-): string {
-  const first = result.projections[0];
-  const retYear = result.projections.find((yr) => yr.isRetired);
-
-  const lines = [
-    '== FIRE Plan Summary ==',
-    '',
-    `Current Age: ${plan.personal.age}`,
-    `Target Retirement Age: ${plan.assumptions.targetRetirementAge}`,
-    `FI Age: ${result.fireAge ?? 'Not reached'}`,
-    `Life Expectancy: ${plan.personal.lifeExpectancy}`,
-    '',
-    `Success Rate: ${fmtPct(result.successRate)}`,
-    '',
-    '-- Key Metrics --',
-    `Current Net Worth: ${fmtFull(first?.portfolioStart ?? 0)}`,
-    `Portfolio at Retirement: ${fmtFull(retYear?.portfolioStart ?? 0)}`,
-    `Median Ending Portfolio: ${fmtFull(result.medianEndingPortfolio)}`,
-    `10th Percentile: ${fmtFull(result.percentile10Portfolio)}`,
-    `90th Percentile: ${fmtFull(result.percentile90Portfolio)}`,
-    '',
-    '-- Income --',
-    `Earned Income: ${fmtFull(plan.income.earnedIncome)}/yr`,
-    plan.income.spouseEarnedIncome > 0
-      ? `Spouse Income: ${fmtFull(plan.income.spouseEarnedIncome)}/yr`
-      : null,
-    `SS Claiming Age: ${plan.income.socialSecurityAge}`,
-    '',
-    '-- Expenses --',
-    `Annual Expenses: ${fmtFull(plan.expenses.totalAnnual)}`,
-    `Retirement Spending: ${plan.expenses.retirementSpendingPercent}% of current`,
-    '',
-    '-- Assumptions --',
-    `Return Rate: ${(plan.assumptions.nominalReturnRate * 100).toFixed(1)}%`,
-    `Inflation: ${(plan.assumptions.inflationRate * 100).toFixed(1)}%`,
-    `Withdrawal Rate: ${(plan.assumptions.withdrawalRate * 100).toFixed(1)}%`,
-    `Withdrawal Strategy: ${plan.assumptions.withdrawalStrategy}`,
-    plan.assumptions.simulationMethod === 'monteCarlo'
-      ? `Monte Carlo Trials: ${plan.assumptions.monteCarloTrials}`
-      : null,
-    '',
-    `Generated: ${new Date().toLocaleDateString()}`,
-  ];
-
-  return lines.filter((l) => l !== null).join('\n');
-}
+import { useViewStore } from '../../store/view-store';
+import { buildProjectionCsv } from './csv';
+import { buildSummaryText } from './summary-text';
 
 // ---------------------------------------------------------------------------
 // Share link generation (base64-encoded plan in URL hash)
@@ -194,16 +55,16 @@ function ActionButton({
       onClick={onClick}
       disabled={disabled || loading}
       title={title}
-      className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs sm:gap-2 sm:px-4 sm:py-2.5 sm:text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
     >
       {loading ? (
-        <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+        <Loader2 aria-hidden className="h-4 w-4 animate-spin text-gray-400" />
       ) : done ? (
-        <Check className="h-4 w-4 text-emerald-500" />
+        <Check aria-hidden className="h-4 w-4 text-emerald-500" />
       ) : (
         icon
       )}
-      <span>{done ? 'Done!' : label}</span>
+      <span aria-live="polite">{done ? 'Done!' : label}</span>
     </button>
   );
 }
@@ -215,6 +76,7 @@ function ActionButton({
 export default function ExportButton() {
   const result = usePlanStore((s) => s.result);
   const plan = usePlanStore((s) => s.plan);
+  const basis = useViewStore((s) => s.basis);
 
   const [csvDone, setCsvDone] = useState(false);
   const [copyDone, setCopyDone] = useState(false);
@@ -229,24 +91,25 @@ export default function ExportButton() {
   const handleExportCSV = useCallback(() => {
     if (!result) return;
 
-    const csv = generateCSV(result.projections);
+    // The byte-order mark makes Excel read accented names correctly
+    const csv = '\uFEFF' + buildProjectionCsv(result.projections, basis);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'fire-projections.csv';
+    link.download = `fire-projections-${basis}-dollars.csv`;
     link.click();
     URL.revokeObjectURL(url);
 
     setCsvDone(true);
     setTimeout(() => setCsvDone(false), 2000);
-  }, [result]);
+  }, [result, basis]);
 
   // ── Copy Summary ───────────────────────────────────────────────────
   const handleCopySummary = useCallback(async () => {
     if (!result) return;
 
-    const summary = generateSummary(result, plan);
+    const summary = buildSummaryText(result, plan, basis);
     try {
       await navigator.clipboard.writeText(summary);
       setCopyDone(true);
@@ -262,7 +125,7 @@ export default function ExportButton() {
       setCopyDone(true);
       setTimeout(() => setCopyDone(false), 2000);
     }
-  }, [result, plan]);
+  }, [result, plan, basis]);
 
   // ── Share Link ─────────────────────────────────────────────────────
   const handleShareLink = useCallback(async () => {
@@ -287,31 +150,33 @@ export default function ExportButton() {
   }, [plan]);
 
   return (
-    <div className="flex flex-wrap gap-3">
+    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
       <ActionButton
-        icon={<Download className="h-4 w-4" />}
+        icon={<Download aria-hidden className="h-4 w-4" />}
         label="Export PDF"
         onClick={handleExportPDF}
       />
       <ActionButton
-        icon={<FileSpreadsheet className="h-4 w-4" />}
+        icon={<FileSpreadsheet aria-hidden className="h-4 w-4" />}
         label="Export CSV"
         onClick={handleExportCSV}
         done={csvDone}
       />
       <ActionButton
-        icon={<Copy className="h-4 w-4" />}
+        icon={<Copy aria-hidden className="h-4 w-4" />}
         label="Copy Summary"
         onClick={handleCopySummary}
         done={copyDone}
       />
       <ActionButton
-        icon={<Link2 className="h-4 w-4" />}
+        icon={<Link2 aria-hidden className="h-4 w-4" />}
         label="Copy Link"
         onClick={handleShareLink}
         done={shareDone}
         title="Copies a URL that encodes all your current inputs"
       />
+      {/* Keep each section heading on the same page as its content */}
+      <style>{'@media print { #fire-results h3 { break-after: avoid; } }'}</style>
     </div>
   );
 }
