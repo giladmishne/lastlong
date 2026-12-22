@@ -38,6 +38,13 @@ describe('share links', () => {
     await expect(readSharedPlan(`#plan=${btoa('{}')}`)).rejects.toThrow('Not a Last Long plan');
   });
 
+  it('rejects links that unpack to more than a plan can hold', async () => {
+    const plan = { ...FULL_PLAN, children: [{ ...FULL_PLAN.children[0], name: 'x'.repeat(5_000_000) }] };
+    const hash = await shareHash(plan);
+    expect(hash.length).toBeLessThan(20_000);
+    await expect(readSharedPlan(hash)).rejects.toThrow('too large');
+  });
+
   it('ignores other fragments', () => {
     expect(hasSharedPlan('')).toBe(false);
     expect(hasSharedPlan('#fire-results')).toBe(false);

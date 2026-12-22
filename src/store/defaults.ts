@@ -4,11 +4,6 @@ import {
 } from '../engine/types';
 import { getStateTaxRate } from '../data/state-taxes';
 
-/** Whether the user has not changed anything yet. */
-export function isDefaultPlan(plan: FirePlan): boolean {
-  return JSON.stringify(plan) === JSON.stringify(createDefaultPlan());
-}
-
 /**
  * Returns a sensible default FirePlan for a 40-year-old single filer
  * in California. All monetary values are in today's dollars.

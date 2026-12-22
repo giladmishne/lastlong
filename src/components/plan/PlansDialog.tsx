@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FirePlan } from '../../engine/types';
-import { parsePlan, usePlanStore } from '../../store/plan-store';
+import {
+  MAX_PLAN_BYTES,
+  parsePlan,
+  samePlan,
+  usePlanStore,
+  useStorageStatus,
+  type Notice,
+} from '../../store/plan-store';
 import {
   deleteSavedPlan,
   readSavedPlans,
@@ -11,31 +18,18 @@ import {
 import { createShareLink } from '../../store/share-link';
 import Dialog, { DialogButton } from './Dialog';
 
-/** Message the page shows once the dialog is closed. */
-export interface Notice {
-  kind: 'info' | 'error';
-  text: string;
-  /** Offer to bring back the plan that was just replaced. */
-  canUndo?: boolean;
-}
-
-/** Question shown in place of a saved plan's row or the save form. */
+/** Question shown under a saved plan's row or the save form. */
 type Pending = { action: 'rename' | 'delete' | 'overwrite'; name: string };
 
 const INPUT_CLASS =
   'min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-export default function PlansDialog({
-  onClose,
-  onNotice,
-}: {
-  onClose: () => void;
-  onNotice: (notice: Notice) => void;
-}) {
+export default function PlansDialog({ onClose }: { onClose: () => void }) {
   const plan = usePlanStore((s) => s.plan);
   const previousPlan = usePlanStore((s) => s.previousPlan);
   const replacePlan = usePlanStore((s) => s.replacePlan);
   const resetPlan = usePlanStore((s) => s.resetPlan);
+  const storageFailed = useStorageStatus((s) => s.failed);
 
   const [savedPlans, setSavedPlans] = useState<SavedPlan[]>(readSavedPlans);
   const [name, setName] = useState('');
@@ -43,6 +37,22 @@ export default function PlansDialog({
   const [pending, setPending] = useState<Pending | null>(null);
   const [status, setStatus] = useState<{ kind: Notice['kind']; text: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  /** Where focus returns after a question; the name input if it is gone by then. */
+  const returnFocus = useRef<HTMLElement | null>(null);
+
+  const ask = (question: Pending, trigger: HTMLElement | null) => {
+    returnFocus.current = trigger;
+    setStatus(null);
+    setPending(question);
+  };
+
+  useEffect(() => {
+    if (pending || !returnFocus.current) return;
+    const target = returnFocus.current.isConnected ? returnFocus.current : nameInput.current;
+    returnFocus.current = null;
+    target?.focus();
+  }, [pending]);
 
   // Built ahead of the click: some browsers only allow copying directly in the handler
   const [shareLink, setShareLink] = useState<string | null>(null);
@@ -68,8 +78,7 @@ export default function PlansDialog({
   };
 
   const switchTo = (next: FirePlan, text: string) => {
-    replacePlan(next);
-    onNotice({ kind: 'info', text, canUndo: true });
+    replacePlan(next, text);
     onClose();
   };
 
@@ -96,6 +105,7 @@ export default function PlansDialog({
 
   const importFile = async (file: File) => {
     try {
+      if (file.size > MAX_PLAN_BYTES) throw new Error('Plan is too large');
       switchTo(parsePlan(await file.text()), `Opened "${file.name}".`);
     } catch (error) {
       console.error('Failed to import a plan file:', error);
@@ -106,8 +116,9 @@ export default function PlansDialog({
   return (
     <Dialog title="Plans" onClose={onClose}>
       <p className="mb-3 text-sm text-gray-600">
-        The plan you are editing is kept automatically. Save it under a name to keep several.
-        Plans stay in this browser.
+        {storageFailed
+          ? 'This browser is not saving your plan. Export it as a file to keep it.'
+          : 'The plan you are editing is kept automatically. Save it under a name to keep several. Plans stay in this browser.'}
       </p>
 
       <form
@@ -115,14 +126,14 @@ export default function PlansDialog({
         onSubmit={(e) => {
           e.preventDefault();
           if (savedPlans.some((saved) => saved.name === name.trim())) {
-            setStatus(null);
-            setPending({ action: 'overwrite', name: name.trim() });
+            ask({ action: 'overwrite', name: name.trim() }, nameInput.current);
           } else {
             save();
           }
         }}
       >
         <input
+          ref={nameInput}
           aria-label="Name for the current plan"
           placeholder="Name for the current plan"
           required
@@ -140,7 +151,7 @@ export default function PlansDialog({
       {pending?.action === 'overwrite' && (
         <div className="mt-2 flex items-center gap-2 text-sm text-gray-700">
           <span className="min-w-0 flex-1 break-words">Replace the saved &ldquo;{pending.name}&rdquo;?</span>
-          <DialogButton onClick={() => setPending(null)}>Cancel</DialogButton>
+          <DialogButton autoFocus onClick={() => setPending(null)}>Cancel</DialogButton>
           <DialogButton primary onClick={save}>Replace</DialogButton>
         </div>
       )}
@@ -148,10 +159,40 @@ export default function PlansDialog({
       {savedPlans.length > 0 && (
         <ul className="mt-4 max-h-64 divide-y divide-gray-100 overflow-y-auto border-y border-gray-100">
           {savedPlans.map((saved) => {
-            const action = pending?.name === saved.name ? pending.action : null;
-            if (action === 'rename') {
-              return (
-                <li key={saved.name} className="py-2">
+            const question = pending?.name === saved.name ? pending.action : null;
+            return (
+              <li key={saved.name} className="space-y-2 py-2 text-sm">
+                <div className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1 break-words text-gray-900">{saved.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Open ${saved.name}`}
+                    onClick={() => switchTo(saved.plan, `Opened "${saved.name}".`)}
+                    className="font-medium text-blue-600 hover:underline"
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Rename ${saved.name}`}
+                    onClick={(e) => {
+                      setNewName(saved.name);
+                      ask({ action: 'rename', name: saved.name }, e.currentTarget);
+                    }}
+                    className="text-gray-600 hover:underline"
+                  >
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${saved.name}`}
+                    onClick={(e) => ask({ action: 'delete', name: saved.name }, e.currentTarget)}
+                    className="text-gray-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+                {question === 'rename' && (
                   <form
                     className="flex gap-2"
                     onSubmit={(e) => {
@@ -172,53 +213,19 @@ export default function PlansDialog({
                     <DialogButton onClick={() => setPending(null)}>Cancel</DialogButton>
                     <DialogButton type="submit" primary>Rename</DialogButton>
                   </form>
-                </li>
-              );
-            }
-            if (action === 'delete') {
-              return (
-                <li key={saved.name} className="flex items-center gap-2 py-2 text-sm text-gray-700">
-                  <span className="min-w-0 flex-1 break-words">Delete &ldquo;{saved.name}&rdquo;?</span>
-                  <DialogButton onClick={() => setPending(null)}>Cancel</DialogButton>
-                  <DialogButton
-                    primary
-                    onClick={() => change(() => deleteSavedPlan(saved.name), `Deleted "${saved.name}".`)}
-                  >
-                    Delete
-                  </DialogButton>
-                </li>
-              );
-            }
-            return (
-              <li key={saved.name} className="flex items-center gap-3 py-2 text-sm">
-                <span className="min-w-0 flex-1 break-words text-gray-900">{saved.name}</span>
-                <button
-                  type="button"
-                  aria-label={`Open ${saved.name}`}
-                  onClick={() => switchTo(saved.plan, `Opened "${saved.name}".`)}
-                  className="font-medium text-blue-600 hover:underline"
-                >
-                  Open
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Rename ${saved.name}`}
-                  onClick={() => {
-                    setNewName(saved.name);
-                    setPending({ action: 'rename', name: saved.name });
-                  }}
-                  className="text-gray-600 hover:underline"
-                >
-                  Rename
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete ${saved.name}`}
-                  onClick={() => setPending({ action: 'delete', name: saved.name })}
-                  className="text-gray-600 hover:underline"
-                >
-                  Delete
-                </button>
+                )}
+                {question === 'delete' && (
+                  <div className="flex items-center gap-2 text-gray-700">
+                    <span className="min-w-0 flex-1 break-words">Delete &ldquo;{saved.name}&rdquo;?</span>
+                    <DialogButton autoFocus onClick={() => setPending(null)}>Cancel</DialogButton>
+                    <DialogButton
+                      primary
+                      onClick={() => change(() => deleteSavedPlan(saved.name), `Deleted "${saved.name}".`)}
+                    >
+                      Delete
+                    </DialogButton>
+                  </div>
+                )}
               </li>
             );
           })}
@@ -241,7 +248,7 @@ export default function PlansDialog({
             if (file) void importFile(file);
           }}
         />
-        {previousPlan && (
+        {previousPlan && !samePlan(previousPlan, plan) && (
           <DialogButton onClick={() => switchTo(previousPlan, 'Previous plan restored.')}>
             Restore previous plan
           </DialogButton>
@@ -249,7 +256,6 @@ export default function PlansDialog({
         <DialogButton
           onClick={() => {
             resetPlan();
-            onNotice({ kind: 'info', text: 'Plan reset to the default values.', canUndo: true });
             onClose();
           }}
         >

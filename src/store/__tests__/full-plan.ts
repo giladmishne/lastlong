@@ -63,7 +63,7 @@ export const FULL_PLAN: FirePlan = {
       id: 'stress-1', presetKey: 'recession2008', type: 'recession', name: 'Recession',
       description: 'Crash', marketDropPercent: -40, incomeLossPercent: -20,
       incomeLossDurationYears: 1, extraExpenseAnnual: 500, extraExpenseDurationYears: 2,
-      inflationSpike: 0.02, recoveryYears: 5, startAge: 60, enabled: false,
+      inflationSpike: 0.03, recoveryYears: 5, startAge: 60, enabled: false,
     },
   ],
   assumptions: {

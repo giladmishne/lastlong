@@ -3,11 +3,10 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type { FirePlan } from '../engine/types';
-import { usePlanStore } from '../store/plan-store';
-import { isDefaultPlan } from '../store/defaults';
+import { isDefaultPlan, samePlan, usePlanStore, useStorageStatus } from '../store/plan-store';
 import { hasSharedPlan, readSharedPlan } from '../store/share-link';
 import Dialog, { DialogButton } from '../components/plan/Dialog';
-import PlansDialog, { type Notice } from '../components/plan/PlansDialog';
+import PlansDialog from '../components/plan/PlansDialog';
 import PersonalTab from '../components/inputs/PersonalTab';
 import IncomeTab from '../components/inputs/IncomeTab';
 import AssetsTab from '../components/inputs/AssetsTab';
@@ -71,13 +70,15 @@ export default function Home() {
   const calcError = usePlanStore((s) => s.calcError);
   const calculate = usePlanStore((s) => s.calculate);
   const setShowResults = usePlanStore((s) => s.setShowResults);
-  const previousPlan = usePlanStore((s) => s.previousPlan);
+  const notice = usePlanStore((s) => s.notice);
+  const setNotice = usePlanStore((s) => s.setNotice);
   const replacePlan = usePlanStore((s) => s.replacePlan);
+
+  const storageFailed = useStorageStatus((s) => s.failed);
 
   const [plansOpen, setPlansOpen] = useState(false);
   /** Plan from an opened share link, waiting for the user to accept it. */
   const [sharedPlan, setSharedPlan] = useState<FirePlan | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
 
   // Restore the auto-saved plan, then open a share link if there is one, now
   // or when one is pasted into this tab later.
@@ -101,10 +102,9 @@ export default function Home() {
       }
 
       const { plan } = usePlanStore.getState();
-      if (isDefaultPlan(plan) || JSON.stringify(plan) === JSON.stringify(shared)) {
+      if (isDefaultPlan(plan) || samePlan(plan, shared)) {
         // The user has no plan of their own to lose
-        replacePlan(shared);
-        setNotice({ kind: 'info', text: 'Shared plan opened.' });
+        replacePlan(shared, 'Shared plan opened.');
       } else {
         setSharedPlan(shared);
       }
@@ -116,7 +116,7 @@ export default function Home() {
 
     window.addEventListener('hashchange', openSharedPlan);
     return () => window.removeEventListener('hashchange', openSharedPlan);
-  }, [replacePlan]);
+  }, [replacePlan, setNotice]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -171,6 +171,15 @@ export default function Home() {
         </div>
       </header>
 
+      {storageFailed && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+          <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+            Your plan is not being saved in this browser, because its storage is blocked or full.
+            To keep the plan, export it as a file under Plans.
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
           <div
@@ -182,13 +191,10 @@ export default function Home() {
             }`}
           >
             <span className="flex-1">{notice.text}</span>
-            {notice.canUndo && previousPlan && (
+            {notice.undoTo && (
               <button
                 type="button"
-                onClick={() => {
-                  replacePlan(previousPlan);
-                  setNotice({ kind: 'info', text: 'Previous plan restored.' });
-                }}
+                onClick={() => replacePlan(notice.undoTo!, 'Previous plan restored.')}
                 className="font-medium underline"
               >
                 Undo
@@ -201,7 +207,7 @@ export default function Home() {
         </div>
       )}
 
-      {plansOpen && <PlansDialog onClose={() => setPlansOpen(false)} onNotice={setNotice} />}
+      {plansOpen && <PlansDialog onClose={() => setPlansOpen(false)} />}
 
       {sharedPlan && (
         <Dialog title="Open the shared plan?" onClose={() => setSharedPlan(null)}>
@@ -214,9 +220,8 @@ export default function Home() {
             <DialogButton
               primary
               onClick={() => {
-                replacePlan(sharedPlan);
+                replacePlan(sharedPlan, 'Shared plan opened.');
                 setSharedPlan(null);
-                setNotice({ kind: 'info', text: 'Shared plan opened.', canUndo: true });
               }}
             >
               Open shared plan
@@ -270,6 +275,8 @@ function InputView({
   activeTab: string;
   setActiveTab: (tab: string) => void;
 }) {
+  const planVersion = usePlanStore((s) => s.planVersion);
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
       {/* Tab Navigation */}
@@ -296,7 +303,8 @@ function InputView({
 
       {/* Tab Content */}
       <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-6">
-        <TabContent tabId={activeTab} />
+        {/* The key discards half-finished edits when the plan is switched */}
+        <TabContent key={planVersion} tabId={activeTab} />
       </div>
 
       {/* Navigation Buttons */}

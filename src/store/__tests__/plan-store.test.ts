@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { FirePlan, SimulationResult } from '../../engine/types';
 import { runSimulationAsync } from '../../engine/run-async';
-import { parsePlan, usePlanStore } from '../plan-store';
+import { MAX_PLAN_BYTES, parsePlan, usePlanStore, useStorageStatus } from '../plan-store';
 import { createDefaultPlan } from '../defaults';
 import { FULL_PLAN } from './full-plan';
 
@@ -62,19 +62,42 @@ describe('calculate', () => {
 });
 
 describe('replacing the plan', () => {
-  it('keeps the replaced plan so it can be restored', () => {
-    store().replacePlan(FULL_PLAN);
+  const other = { ...FULL_PLAN, personal: { ...FULL_PLAN.personal, age: 60 } };
+
+  it('keeps the replaced plan and offers to undo the switch', () => {
+    store().replacePlan(FULL_PLAN, 'Opened.');
     store().resetPlan();
     expect(store().plan).toEqual(createDefaultPlan());
     expect(store().previousPlan).toEqual(FULL_PLAN);
+    expect(store().notice?.undoTo).toEqual(FULL_PLAN);
   });
 
-  it('does not lose the replaced plan to an untouched default', () => {
-    const other = { ...FULL_PLAN, personal: { ...FULL_PLAN.personal, age: 60 } };
-    store().replacePlan(FULL_PLAN);
+  it('does not give up an unsaved plan for one that is the default, unchanged or saved', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => JSON.stringify([{ name: 'A', plan: other }]),
+      setItem: () => {},
+    });
+    store().replacePlan(FULL_PLAN, '');
     store().resetPlan();
-    store().replacePlan(other);
+    store().replacePlan(other, ''); // replaces the default
+    store().replacePlan(other, ''); // replaces itself
+    store().resetPlan(); // replaces saved plan A
     expect(store().previousPlan).toEqual(FULL_PLAN);
+    expect(store().notice?.undoTo).toEqual(other);
+  });
+
+  it('offers no undo when the reset plan was already the default', () => {
+    store().replacePlan(FULL_PLAN, '');
+    store().resetPlan();
+    store().resetPlan();
+    expect(store().notice?.undoTo).toBeUndefined();
+    expect(store().previousPlan).toEqual(FULL_PLAN);
+  });
+
+  it('changes planVersion, which discards edits in progress', () => {
+    const before = store().planVersion;
+    store().replacePlan(FULL_PLAN, '');
+    expect(store().planVersion).not.toBe(before);
   });
 
   it('parses exported plans and rejects other JSON', () => {
@@ -82,19 +105,27 @@ describe('replacing the plan', () => {
     for (const json of ['null', '[]', '{}', '{"personal":null}', 'nope']) {
       expect(() => parsePlan(json)).toThrow();
     }
+    expect(() => parsePlan(' '.repeat(MAX_PLAN_BYTES + 1))).toThrow('too large');
   });
 });
 
-describe('blocked localStorage', () => {
-  it('still edits and rehydrates', async () => {
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      get: () => {
-        throw new Error('SecurityError');
-      },
-    });
+describe('localStorage that cannot be used', () => {
+  it('still edits, and reports whether the plan is being saved', async () => {
+    const blocked = () => {
+      throw new Error('blocked');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
     await usePlanStore.persist.rehydrate();
+    expect(useStorageStatus.getState().failed).toBe(true);
     store().updatePersonal({ age: 44 });
     expect(store().plan.personal.age).toBe(44);
+
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    store().updatePersonal({ age: 45 });
+    expect(useStorageStatus.getState().failed).toBe(false);
+
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: blocked });
+    store().updatePersonal({ age: 46 });
+    expect(useStorageStatus.getState().failed).toBe(true);
   });
 });

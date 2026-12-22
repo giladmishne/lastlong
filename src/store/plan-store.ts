@@ -16,7 +16,8 @@ import type {
 } from '../engine/types';
 import { DEFAULT_EXPENSE_CATEGORIES } from '../engine/types';
 import type { LocationTierPreset } from '../data/location-presets';
-import { createDefaultPlan, isDefaultPlan } from './defaults';
+import { createDefaultPlan } from './defaults';
+import { readSavedPlans } from './saved-plans';
 import { runSimulationAsync } from '../engine/run-async';
 
 /** Generate a unique id for list items (children, events, expenses). */
@@ -55,12 +56,17 @@ function mergeValidated<T extends object>(defaults: T, parsed: unknown): T {
   return result as T;
 }
 
+/** Entries kept per list, so that a hostile link or file cannot stall the page. */
+const MAX_LIST_LENGTH = 100;
+
 function objectItems(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
-    ? value.filter(
-        (item): item is Record<string, unknown> =>
-          typeof item === 'object' && item !== null && !Array.isArray(item),
-      )
+    ? value
+        .slice(0, MAX_LIST_LENGTH)
+        .filter(
+          (item): item is Record<string, unknown> =>
+            typeof item === 'object' && item !== null && !Array.isArray(item),
+        )
     : [];
 }
 
@@ -71,6 +77,34 @@ function clamp(value: number, min: number, max: number): number {
 /** Events may lie in the past: they stay at their stored age rather than moving to today. */
 function clampEventAge(age: number): number {
   return clamp(age, 0, 120);
+}
+
+/**
+ * Preset stress events saved while inflationSpike replaced inflation; it is now
+ * added to it. An event with a preset's type, market drop and old spike gets the
+ * preset's new spike. The market drop is part of the match because 0.02 is both
+ * the old 2008 value and the new pandemic value, and both are recessions.
+ * Custom events are left as they are.
+ */
+const OLD_PRESET_SPIKES: Array<
+  Pick<StressEvent, 'type' | 'marketDropPercent'> & { oldSpike: number; newSpike: number }
+> = [
+  { type: 'recession', marketDropPercent: -40, oldSpike: 0.02, newSpike: 0 },
+  { type: 'extendedBearMarket', marketDropPercent: -55, oldSpike: -0.02, newSpike: 0 },
+  { type: 'aiDisruption', marketDropPercent: -15, oldSpike: 0.04, newSpike: 0.01 },
+  { type: 'highInflation', marketDropPercent: -15, oldSpike: 0.09, newSpike: 0.06 },
+  { type: 'housingCrash', marketDropPercent: -30, oldSpike: 0.01, newSpike: 0 },
+  { type: 'recession', marketDropPercent: -35, oldSpike: 0.05, newSpike: 0.02 },
+];
+
+function currentInflationSpike(event: StressEvent): number {
+  const old = OLD_PRESET_SPIKES.find(
+    (preset) =>
+      preset.type === event.type &&
+      preset.marketDropPercent === event.marketDropPercent &&
+      preset.oldSpike === event.inflationSpike,
+  );
+  return old ? old.newSpike : event.inflationSpike;
 }
 
 /**
@@ -135,12 +169,11 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
       }))
     : defaults.expenses.categories.map((category) => ({ ...category }));
   // Older plans stored rent as an ordinary expense category
-  if (!housing.ownsHome) {
-    const rent = expenses.categories.filter((c) => c.name === 'Rent');
-    if (rent.length > 0) {
-      if (housing.annualRent === 0) housing.annualRent = rent.reduce((sum, c) => sum + c.annual, 0);
-      expenses.categories = expenses.categories.filter((c) => c.name !== 'Rent');
-    }
+  if (!housing.ownsHome && housing.annualRent === 0) {
+    housing.annualRent = expenses.categories
+      .filter((c) => c.name === 'Rent')
+      .reduce((sum, c) => sum + c.annual, 0);
+    expenses.categories = expenses.categories.filter((c) => c.name !== 'Rent');
   }
   expenses.totalAnnual = expenses.categories.reduce((sum, c) => sum + c.annual, 0);
   if (expenses.retirementHealthcareOverride !== null) {
@@ -292,7 +325,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           normalized.extraExpenseDurationYears = clamp(
             Math.round(normalized.extraExpenseDurationYears), 0, 100,
           );
-          normalized.inflationSpike = clamp(normalized.inflationSpike, -0.99, 1);
+          normalized.inflationSpike = clamp(currentInflationSpike(normalized), -0.99, 1);
           normalized.recoveryYears = clamp(Math.round(normalized.recoveryYears), 0, 100);
           normalized.startAge = clampEventAge(normalized.startAge);
           if (typeof event.presetKey === 'string') normalized.presetKey = event.presetKey;
@@ -303,8 +336,22 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   };
 }
 
+/** Whether two plans hold the same values, regardless of how they were built. */
+export function samePlan(a: FirePlan, b: FirePlan): boolean {
+  return JSON.stringify(normalizePlan(a)) === JSON.stringify(normalizePlan(b));
+}
+
+/** Whether the plan holds nothing of the user's: it is still the default. */
+export function isDefaultPlan(plan: FirePlan): boolean {
+  return samePlan(plan, createDefaultPlan());
+}
+
+/** Largest plan JSON accepted from a link or file; a real plan is a few kilobytes. */
+export const MAX_PLAN_BYTES = 1_000_000;
+
 /** Read a plan from a share link or an exported file. Throws if it does not hold one. */
 export function parsePlan(json: string): FirePlan {
+  if (json.length > MAX_PLAN_BYTES) throw new Error('Plan is too large');
   const parsed = JSON.parse(json) as Partial<FirePlan> | null;
   if (typeof parsed?.personal !== 'object' || parsed.personal === null) {
     throw new Error('Not a Last Long plan');
@@ -316,12 +363,25 @@ export function parsePlan(json: string): FirePlan {
 // Store shape
 // ---------------------------------------------------------------------------
 
+/** Message shown under the header until it is dismissed or replaced. */
+export interface Notice {
+  kind: 'info' | 'error';
+  text: string;
+  /** The plan that was just replaced; shown as an Undo button. */
+  undoTo?: FirePlan;
+}
+
 interface PlanState {
   /** The full plan data the user is editing. */
   plan: FirePlan;
 
-  /** The last plan the user had before switching to another one, so it can be restored. */
+  /** The user's last plan that a switch would otherwise have lost, so it can be restored. */
   previousPlan: FirePlan | null;
+
+  /** Changes with every plan switch; components that hold edit state use it as their key. */
+  planVersion: number;
+
+  notice: Notice | null;
 
   /** Simulation output – null until the user runs calculate(). */
   result: SimulationResult | null;
@@ -374,13 +434,17 @@ interface PlanActions {
   calculate: () => Promise<void>;
 
   // ── Plan lifecycle ─────────────────────────────────────────────────────
-  /** Switch to another plan; the current one becomes previousPlan unless it is the default. */
-  replacePlan: (plan: FirePlan) => void;
+  /**
+   * Switch to another plan and show `message` with an Undo button. The current
+   * plan becomes previousPlan unless it is unchanged, the default or a saved plan.
+   */
+  replacePlan: (plan: FirePlan, message: string) => void;
   resetPlan: () => void;
 
   // ── UI helpers ─────────────────────────────────────────────────────────
   setActiveTab: (tab: string) => void;
   setShowResults: (show: boolean) => void;
+  setNotice: (notice: Notice | null) => void;
 }
 
 export type PlanStore = PlanState & PlanActions;
@@ -393,6 +457,8 @@ function initialState(): PlanState {
   return {
     plan: createDefaultPlan(),
     previousPlan: null,
+    planVersion: 0,
+    notice: null,
     result: null,
     activeTab: 'personal',
     isCalculating: false,
@@ -405,20 +471,26 @@ function initialState(): PlanState {
 // Store implementation
 // ---------------------------------------------------------------------------
 
+/** Whether the browser refused the last attempt to read or save the plan. */
+export const useStorageStatus = create(() => ({ failed: false }));
+
 /** localStorage throws when the browser blocks it or it is full; the app then runs unsaved. */
 const safeLocalStorage: StateStorage = {
   getItem: (key) => {
     try {
       return localStorage.getItem(key);
     } catch {
+      useStorageStatus.setState({ failed: true });
       return null;
     }
   },
   setItem: (key, value) => {
     try {
       localStorage.setItem(key, value);
+      useStorageStatus.setState({ failed: false });
     } catch (error) {
       console.warn('The plan could not be saved in this browser:', error);
+      useStorageStatus.setState({ failed: true });
     }
   },
   removeItem: (key) => {
@@ -663,20 +735,29 @@ export const usePlanStore = create<PlanStore>()(
 
       // ── Plan lifecycle ───────────────────────────────────────────────────────
 
-      replacePlan: (plan) => {
+      replacePlan: (plan, message) => {
         latestCalculation++;
-        set((s) => ({
-          plan,
-          previousPlan: isDefaultPlan(s.plan) ? s.previousPlan : s.plan,
-          result: null,
-          isCalculating: false,
-          showResults: false,
-          calcError: null,
-        }));
+        set((s) => {
+          const unchanged = samePlan(s.plan, plan);
+          const isKept =
+            unchanged ||
+            isDefaultPlan(s.plan) ||
+            readSavedPlans().some((saved) => samePlan(saved.plan, s.plan));
+          return {
+            plan,
+            previousPlan: isKept ? s.previousPlan : s.plan,
+            planVersion: s.planVersion + 1,
+            notice: { kind: 'info', text: message, undoTo: unchanged ? undefined : s.plan },
+            result: null,
+            isCalculating: false,
+            showResults: false,
+            calcError: null,
+          };
+        });
       },
 
       resetPlan: () => {
-        get().replacePlan(createDefaultPlan());
+        get().replacePlan(createDefaultPlan(), 'Plan reset to the default values.');
         set({ activeTab: 'personal' });
       },
 
@@ -685,6 +766,8 @@ export const usePlanStore = create<PlanStore>()(
       setActiveTab: (tab) => set({ activeTab: tab }),
 
       setShowResults: (show) => set({ showResults: show }),
+
+      setNotice: (notice) => set({ notice }),
     }),
     {
       name: 'lastlong-plan',
@@ -705,6 +788,7 @@ export const usePlanStore = create<PlanStore>()(
         return {
           ...currentState,
           plan: normalizePlan(persisted.plan),
+          planVersion: currentState.planVersion + 1,
           previousPlan: persisted.previousPlan ? normalizePlan(persisted.previousPlan) : null,
         };
       },
