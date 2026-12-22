@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -10,22 +10,22 @@ import {
   Loader2,
 } from 'lucide-react';
 import { usePlanStore } from '../../store/plan-store';
+import { createShareLink } from '../../store/share-link';
 import { useViewStore } from '../../store/view-store';
 import { buildProjectionCsv } from './csv';
 import { buildSummaryText } from './summary-text';
 
-// ---------------------------------------------------------------------------
-// Share link generation (base64-encoded plan in URL hash)
-// ---------------------------------------------------------------------------
-
-function generateShareLink(plan: ReturnType<typeof usePlanStore.getState>['plan']): string {
+async function copyText(text: string) {
   try {
-    const json = JSON.stringify(plan);
-    const encoded = btoa(encodeURIComponent(json));
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-    return `${baseUrl}#plan=${encoded}`;
+    await navigator.clipboard.writeText(text);
   } catch {
-    return '';
+    // Fallback for older browsers
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
   }
 }
 
@@ -110,44 +110,25 @@ export default function ExportButton() {
     if (!result) return;
 
     const summary = buildSummaryText(result, plan, basis);
-    try {
-      await navigator.clipboard.writeText(summary);
-      setCopyDone(true);
-      setTimeout(() => setCopyDone(false), 2000);
-    } catch {
-      // Fallback for older browsers
-      const textarea = document.createElement('textarea');
-      textarea.value = summary;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setCopyDone(true);
-      setTimeout(() => setCopyDone(false), 2000);
-    }
+    await copyText(summary);
+    setCopyDone(true);
+    setTimeout(() => setCopyDone(false), 2000);
   }, [result, plan, basis]);
 
   // ── Share Link ─────────────────────────────────────────────────────
-  const handleShareLink = useCallback(async () => {
-    const link = generateShareLink(plan);
-    if (!link) return;
-
-    try {
-      await navigator.clipboard.writeText(link);
-      setShareDone(true);
-      setTimeout(() => setShareDone(false), 2000);
-    } catch {
-      // Fallback
-      const textarea = document.createElement('textarea');
-      textarea.value = link;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setShareDone(true);
-      setTimeout(() => setShareDone(false), 2000);
-    }
+  // Built ahead of the click: some browsers only allow copying directly in the handler
+  const [shareLink, setShareLink] = useState<string | null>(null);
+  useEffect(() => {
+    const { origin, pathname } = window.location;
+    createShareLink(plan, origin + pathname).then(setShareLink, console.error);
   }, [plan]);
+
+  const handleShareLink = useCallback(async () => {
+    if (!shareLink) return;
+    await copyText(shareLink);
+    setShareDone(true);
+    setTimeout(() => setShareDone(false), 2000);
+  }, [shareLink]);
 
   return (
     <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">

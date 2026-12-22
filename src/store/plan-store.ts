@@ -19,6 +19,7 @@ import type { LocationTierPreset } from '../data/location-presets';
 import { createDefaultPlan } from './defaults';
 import { readSavedPlans } from './saved-plans';
 import { runSimulationAsync } from '../engine/run-async';
+import { upgradeV1Plan } from './upgrade-plan';
 
 /** Generate a unique id for list items (children, events, expenses). */
 export function generateId(): string {
@@ -77,34 +78,6 @@ function clamp(value: number, min: number, max: number): number {
 /** Events may lie in the past: they stay at their stored age rather than moving to today. */
 function clampEventAge(age: number): number {
   return clamp(age, 0, 120);
-}
-
-/**
- * Preset stress events saved while inflationSpike replaced inflation; it is now
- * added to it. An event with a preset's type, market drop and old spike gets the
- * preset's new spike. The market drop is part of the match because 0.02 is both
- * the old 2008 value and the new pandemic value, and both are recessions.
- * Custom events are left as they are.
- */
-const OLD_PRESET_SPIKES: Array<
-  Pick<StressEvent, 'type' | 'marketDropPercent'> & { oldSpike: number; newSpike: number }
-> = [
-  { type: 'recession', marketDropPercent: -40, oldSpike: 0.02, newSpike: 0 },
-  { type: 'extendedBearMarket', marketDropPercent: -55, oldSpike: -0.02, newSpike: 0 },
-  { type: 'aiDisruption', marketDropPercent: -15, oldSpike: 0.04, newSpike: 0.01 },
-  { type: 'highInflation', marketDropPercent: -15, oldSpike: 0.09, newSpike: 0.06 },
-  { type: 'housingCrash', marketDropPercent: -30, oldSpike: 0.01, newSpike: 0 },
-  { type: 'recession', marketDropPercent: -35, oldSpike: 0.05, newSpike: 0.02 },
-];
-
-function currentInflationSpike(event: StressEvent): number {
-  const old = OLD_PRESET_SPIKES.find(
-    (preset) =>
-      preset.type === event.type &&
-      preset.marketDropPercent === event.marketDropPercent &&
-      preset.oldSpike === event.inflationSpike,
-  );
-  return old ? old.newSpike : event.inflationSpike;
 }
 
 /**
@@ -325,7 +298,7 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
           normalized.extraExpenseDurationYears = clamp(
             Math.round(normalized.extraExpenseDurationYears), 0, 100,
           );
-          normalized.inflationSpike = clamp(currentInflationSpike(normalized), -0.99, 1);
+          normalized.inflationSpike = clamp(normalized.inflationSpike, -0.99, 1);
           normalized.recoveryYears = clamp(Math.round(normalized.recoveryYears), 0, 100);
           normalized.startAge = clampEventAge(normalized.startAge);
           if (typeof event.presetKey === 'string') normalized.presetKey = event.presetKey;
@@ -771,7 +744,11 @@ export const usePlanStore = create<PlanStore>()(
     }),
     {
       name: 'lastlong-plan',
-      version: 1,
+      version: 2,
+      migrate: (persistedState) => {
+        const { plan } = persistedState as { plan?: Partial<FirePlan> };
+        return { plan: plan ? upgradeV1Plan(normalizePlan(plan)) : undefined };
+      },
       storage: createJSONStorage(() => safeLocalStorage),
       // Persist only the plans — results are recomputable and UI state
       // (active tab, spinners, errors) should not survive a reload.

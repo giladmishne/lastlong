@@ -84,35 +84,35 @@ function presetChild(age: number, index: number): Child {
 
 /** Set the household described by a quick-start preset; the rest of the plan stays. */
 function applyQuickPreset(preset: QuickPreset) {
-  usePlanStore.setState(({ plan }) => {
-    const hasSpouse = preset.spouseAge !== null;
-    return {
-      plan: {
-        ...plan,
-        personal: {
-          ...plan.personal,
-          age: preset.age,
-          spouseAge: preset.spouseAge,
-          filingStatus: hasSpouse ? 'married' : 'single',
-          lifeExpectancy: Math.max(plan.personal.lifeExpectancy, preset.age + 1),
-          spouseLifeExpectancy: preset.spouseAge !== null
-            ? (plan.personal.spouseLifeExpectancy ?? lookupPlanningLifeExpectancy(preset.spouseAge))
-            : null,
-        },
-        income: {
-          ...plan.income,
-          spouseEarnedIncome: preset.spouseEarnedIncome,
-          spouseAnnualRaisePercent: preset.spouseEarnedIncome > 0 ? plan.income.annualRaisePercent : 0,
-          ...(hasSpouse && {
-            spouseSocialSecurityAge: plan.income.spouseSocialSecurityAge ?? 67,
-            spouseRetirementAge:
-              plan.income.spouseRetirementAge ?? plan.assumptions.targetRetirementAge,
-          }),
-        },
-        children: preset.childAges.map(presetChild),
+  const { plan, replacePlan } = usePlanStore.getState();
+  const hasSpouse = preset.spouseAge !== null;
+  replacePlan(
+    {
+      ...plan,
+      personal: {
+        ...plan.personal,
+        age: preset.age,
+        spouseAge: preset.spouseAge,
+        filingStatus: hasSpouse ? 'married' : 'single',
+        lifeExpectancy: Math.max(plan.personal.lifeExpectancy, preset.age + 1),
+        spouseLifeExpectancy: preset.spouseAge !== null
+          ? (plan.personal.spouseLifeExpectancy ?? lookupPlanningLifeExpectancy(preset.spouseAge))
+          : null,
       },
-    };
-  });
+      income: {
+        ...plan.income,
+        spouseEarnedIncome: preset.spouseEarnedIncome,
+        spouseAnnualRaisePercent: preset.spouseEarnedIncome > 0 ? plan.income.annualRaisePercent : 0,
+        ...(hasSpouse && {
+          spouseSocialSecurityAge: plan.income.spouseSocialSecurityAge ?? 67,
+          spouseRetirementAge:
+            plan.income.spouseRetirementAge ?? plan.assumptions.targetRetirementAge,
+        }),
+      },
+      children: preset.childAges.map(presetChild),
+    },
+    `Applied the "${preset.label}" preset.`,
+  );
 }
 
 function LifeExpectancyInput({

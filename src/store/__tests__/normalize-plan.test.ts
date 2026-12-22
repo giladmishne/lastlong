@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { FirePlan, StressEvent } from '../../engine/types';
+import type { FirePlan } from '../../engine/types';
 import { normalizePlan } from '../plan-store';
 import { FULL_PLAN } from './full-plan';
 
@@ -34,30 +34,6 @@ describe('normalizePlan', () => {
     expect(plan(0).expenses.categories).toEqual([]);
     expect(plan(24_000).housing.annualRent).toBe(24_000);
     expect(plan(24_000).expenses.categories).toEqual([{ name: 'Rent', annual: 30_000 }]);
-  });
-
-  it('converts old preset inflation spikes, once, and leaves other events alone', () => {
-    const spike = (type: StressEvent['type'], marketDropPercent: number, inflationSpike: number) =>
-      normalizePlan({
-        ...FULL_PLAN,
-        stressEvents: [
-          { ...FULL_PLAN.stressEvents[0], presetKey: undefined, type, marketDropPercent, inflationSpike },
-        ],
-      }).stressEvents[0].inflationSpike;
-
-    for (const [type, drop, oldSpike, newSpike] of [
-      ['recession', -40, 0.02, 0],
-      ['extendedBearMarket', -55, -0.02, 0],
-      ['aiDisruption', -15, 0.04, 0.01],
-      ['highInflation', -15, 0.09, 0.06],
-      ['housingCrash', -30, 0.01, 0],
-      ['recession', -35, 0.05, 0.02],
-    ] as const) {
-      expect(spike(type, drop, oldSpike)).toBe(newSpike);
-      expect(spike(type, drop, newSpike)).toBe(newSpike);
-    }
-    expect(spike('custom', -40, 0.02)).toBe(0.02);
-    expect(spike('recession', -40, 0.03)).toBe(0.03);
   });
 
   it('leaves events and retirement ages that have passed at their stored age', () => {

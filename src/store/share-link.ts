@@ -1,5 +1,6 @@
 import type { FirePlan } from '../engine/types';
 import { MAX_PLAN_BYTES, parsePlan } from './plan-store';
+import { upgradeV1Plan } from './upgrade-plan';
 
 // The plan travels in the URL fragment, which browsers do not send to the server.
 /** Compressed plan: deflate-raw JSON as base64url. */
@@ -45,7 +46,7 @@ export async function readSharedPlan(hash: string): Promise<FirePlan> {
   if (hash.startsWith(LEGACY_PREFIX)) {
     // Some apps escape the base64 "=" padding when a link is pasted
     const base64 = decodeURIComponent(hash.slice(LEGACY_PREFIX.length));
-    return parsePlan(decodeURIComponent(atob(base64)));
+    return upgradeV1Plan(parsePlan(decodeURIComponent(atob(base64))));
   }
   const base64 = hash.slice(PREFIX.length).replaceAll('-', '+').replaceAll('_', '/');
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
