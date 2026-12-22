@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type {
   FirePlan,
   SimulationResult,
@@ -16,7 +16,7 @@ import type {
 } from '../engine/types';
 import { DEFAULT_EXPENSE_CATEGORIES } from '../engine/types';
 import type { LocationTierPreset } from '../data/location-presets';
-import { createDefaultPlan } from './defaults';
+import { createDefaultPlan, isDefaultPlan } from './defaults';
 import { runSimulationAsync } from '../engine/run-async';
 
 /** Generate a unique id for list items (children, events, expenses). */
@@ -303,6 +303,15 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
   };
 }
 
+/** Read a plan from a share link or an exported file. Throws if it does not hold one. */
+export function parsePlan(json: string): FirePlan {
+  const parsed = JSON.parse(json) as Partial<FirePlan> | null;
+  if (typeof parsed?.personal !== 'object' || parsed.personal === null) {
+    throw new Error('Not a Last Long plan');
+  }
+  return normalizePlan(parsed);
+}
+
 // ---------------------------------------------------------------------------
 // Store shape
 // ---------------------------------------------------------------------------
@@ -310,6 +319,9 @@ export function normalizePlan(parsed: Partial<FirePlan>): FirePlan {
 interface PlanState {
   /** The full plan data the user is editing. */
   plan: FirePlan;
+
+  /** The last plan the user had before switching to another one, so it can be restored. */
+  previousPlan: FirePlan | null;
 
   /** Simulation output – null until the user runs calculate(). */
   result: SimulationResult | null;
@@ -362,8 +374,9 @@ interface PlanActions {
   calculate: () => Promise<void>;
 
   // ── Plan lifecycle ─────────────────────────────────────────────────────
+  /** Switch to another plan; the current one becomes previousPlan unless it is the default. */
+  replacePlan: (plan: FirePlan) => void;
   resetPlan: () => void;
-  importPlanFromJSON: (json: string) => void;
 
   // ── UI helpers ─────────────────────────────────────────────────────────
   setActiveTab: (tab: string) => void;
@@ -379,6 +392,7 @@ export type PlanStore = PlanState & PlanActions;
 function initialState(): PlanState {
   return {
     plan: createDefaultPlan(),
+    previousPlan: null,
     result: null,
     activeTab: 'personal',
     isCalculating: false,
@@ -390,6 +404,34 @@ function initialState(): PlanState {
 // ---------------------------------------------------------------------------
 // Store implementation
 // ---------------------------------------------------------------------------
+
+/** localStorage throws when the browser blocks it or it is full; the app then runs unsaved. */
+const safeLocalStorage: StateStorage = {
+  getItem: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (error) {
+      console.warn('The plan could not be saved in this browser:', error);
+    }
+  },
+  removeItem: (key) => {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Nothing was stored
+    }
+  },
+};
+
+/** Identifies the newest calculation, so that an older one still running cannot set the result. */
+let latestCalculation = 0;
 
 export const usePlanStore = create<PlanStore>()(
   persist(
@@ -596,45 +638,46 @@ export const usePlanStore = create<PlanStore>()(
       // ── Calculation ──────────────────────────────────────────────────────────
 
       calculate: async () => {
+        const calculation = ++latestCalculation;
         set({ isCalculating: true, showResults: false, calcError: null });
 
-        // Yield a macrotask so the spinner paints before the synchronous simulation.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        // The plan can be edited while the simulation runs; repeat until the
+        // outcome belongs to the plan on screen.
+        while (true) {
+          const { plan } = get();
+          let outcome: Partial<PlanState>;
+          try {
+            outcome = { result: await runSimulationAsync(plan), showResults: true };
+          } catch (error) {
+            console.error('Projection engine failed:', error);
+            outcome = { calcError: error instanceof Error ? error.message : 'Simulation failed' };
+          }
 
-        try {
-          const result = await runSimulationAsync(get().plan);
-
-          set({ result, isCalculating: false, showResults: true });
-        } catch (error) {
-          console.error('Projection engine failed:', error);
-          set({
-            isCalculating: false,
-            calcError: error instanceof Error ? error.message : 'Simulation failed',
-          });
+          if (calculation !== latestCalculation) return;
+          if (get().plan === plan) {
+            set({ ...outcome, isCalculating: false });
+            return;
+          }
         }
       },
 
       // ── Plan lifecycle ───────────────────────────────────────────────────────
 
-      resetPlan: () => set(initialState()),
+      replacePlan: (plan) => {
+        latestCalculation++;
+        set((s) => ({
+          plan,
+          previousPlan: isDefaultPlan(s.plan) ? s.previousPlan : s.plan,
+          result: null,
+          isCalculating: false,
+          showResults: false,
+          calcError: null,
+        }));
+      },
 
-      importPlanFromJSON: (json) => {
-        try {
-          const parsed = JSON.parse(json) as Partial<FirePlan>;
-          if (typeof parsed !== 'object' || parsed === null) {
-            throw new Error('Plan JSON must be an object');
-          }
-
-          set({
-            plan: normalizePlan(parsed),
-            result: null,
-            showResults: false,
-            calcError: null,
-          });
-        } catch (error) {
-          console.error('Failed to import plan:', error);
-          throw error;
-        }
+      resetPlan: () => {
+        get().replacePlan(createDefaultPlan());
+        set({ activeTab: 'personal' });
       },
 
       // ── UI helpers ───────────────────────────────────────────────────────────
@@ -646,22 +689,27 @@ export const usePlanStore = create<PlanStore>()(
     {
       name: 'lastlong-plan',
       version: 1,
-      storage: createJSONStorage(() => localStorage),
-      // Persist only the plan itself — results are recomputable and UI state
+      storage: createJSONStorage(() => safeLocalStorage),
+      // Persist only the plans — results are recomputable and UI state
       // (active tab, spinners, errors) should not survive a reload.
-      partialize: (s) => ({ plan: s.plan }),
+      partialize: (s) => ({ plan: s.plan, previousPlan: s.previousPlan }),
       // Saved plans go through the same normalization as imported share URLs,
       // so a plan persisted under an older schema rehydrates safely.
       merge: (persistedState, currentState) => {
-        const persisted = persistedState as { plan?: Partial<FirePlan> } | null;
+        const persisted = persistedState as Partial<
+          Record<'plan' | 'previousPlan', Partial<FirePlan> | null>
+        > | null;
         if (!persisted?.plan || typeof persisted.plan !== 'object') {
           return currentState;
         }
-        return { ...currentState, plan: normalizePlan(persisted.plan) };
+        return {
+          ...currentState,
+          plan: normalizePlan(persisted.plan),
+          previousPlan: persisted.previousPlan ? normalizePlan(persisted.previousPlan) : null,
+        };
       },
       // The page is prerendered with default state; rehydration is triggered
-      // after mount (see page.tsx) to avoid a hydration mismatch, and before
-      // the URL-hash import so a shared link overrides the saved plan.
+      // after mount (see page.tsx) to avoid a hydration mismatch.
       skipHydration: true,
     },
   ),
