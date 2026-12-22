@@ -93,7 +93,7 @@ export function describePlan(plan: FirePlan): FactSection[] {
       ['State', personal.stateOfResidence],
       ['State Tax Rate (working)', pct(personal.stateEffectiveTaxRate)],
       [
-        'State Tax Rate (retirement income)',
+        'State Tax Rate (in retirement)',
         personal.stateRetirementTaxRate === null
           ? 'Based on state'
           : pct(personal.stateRetirementTaxRate),
@@ -239,7 +239,7 @@ export function describePlan(plan: FirePlan): FactSection[] {
     ]),
 
     section('Children & Events', [
-      ...children.map((child): [string, string] => [child.name || 'Child', `Age ${child.age}`]),
+      ...children.map((child, i): [string, string] => [child.name || `Child ${i + 1}`, `Age ${child.age}`]),
       ...oneOffExpenses.map((expense): [string, string] => [
         expense.name,
         `${fmtFull(expense.amount)}${expense.inflationAdjusted ? '' : ' (not adjusted for inflation)'} ` +
