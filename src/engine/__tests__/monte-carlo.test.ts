@@ -1,25 +1,23 @@
-// Unit tests for stable Monte Carlo helpers.
-//
-// Note: the internal percentile helper (getPercentile) is not exported, so it
-// is covered indirectly via runMonteCarloSimulation. The engine uses a seeded
-// XorShift128 PRNG (not Math.random), so full runs are reproducible per seed.
+// Unit tests for the Monte Carlo module: random numbers, market sampling and
+// the trial summary. Plan behavior in Monte Carlo runs is covered in
+// simulation.test.ts.
 
 import { describe, expect, it } from 'vitest';
 
 import {
-  portfolioReturn,
+  createMarketSampler,
   runMonteCarloSimulation,
   XorShift128,
 } from '@/engine/monte-carlo';
-import type { MonteCarloParams } from '@/engine/monte-carlo';
+import type { MarketAssumptions, TrialRunner } from '@/engine/monte-carlo';
 
-describe('portfolioReturn', () => {
-  it('blends stock and bond returns by allocation', () => {
-    expect(portfolioReturn(0.10, 0.04, 0.75)).toBeCloseTo(0.085, 12);
-    expect(portfolioReturn(0.10, 0.04, 0)).toBe(0.04);
-    expect(portfolioReturn(0.10, 0.04, 1)).toBe(0.10);
-  });
-});
+const MARKET: MarketAssumptions = {
+  stockReturn: 0.07,
+  stockVolatility: 0.17,
+  bondReturn: 0.04,
+  bondVolatility: 0.06,
+  correlation: -0.2,
+};
 
 describe('XorShift128', () => {
   it('is deterministic for a given seed and stays in [0, 1)', () => {
@@ -42,31 +40,60 @@ describe('XorShift128', () => {
   });
 });
 
+describe('createMarketSampler', () => {
+  function sample(market: MarketAssumptions, years: number) {
+    const stock = new Float64Array(years);
+    const bond = new Float64Array(years);
+    createMarketSampler(new XorShift128(42), market)(stock, bond);
+    return { stock, bond };
+  }
+  const mean = (xs: Float64Array) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
+  const covariance = (xs: Float64Array, ys: Float64Array) => {
+    const mx = mean(xs);
+    const my = mean(ys);
+    return xs.reduce((sum, x, i) => sum + (x - mx) * (ys[i] - my), 0) / xs.length;
+  };
+  const deviation = (xs: Float64Array) => Math.sqrt(covariance(xs, xs));
+
+  it('realizes the stated compound returns, volatilities and correlation', () => {
+    const { stock, bond } = sample(MARKET, 200_000);
+    expect(Math.expm1(mean(stock.map(Math.log1p)))).toBeCloseTo(0.07, 2);
+    expect(Math.expm1(mean(bond.map(Math.log1p)))).toBeCloseTo(0.04, 2);
+    expect(Math.abs(deviation(stock) - 0.17)).toBeLessThan(0.002);
+    expect(Math.abs(deviation(bond) - 0.06)).toBeLessThan(0.001);
+    expect(covariance(stock, bond) / (deviation(stock) * deviation(bond))).toBeCloseTo(-0.2, 1);
+  });
+
+  it('returns exactly the expected returns without volatility', () => {
+    const { stock, bond } = sample({ ...MARKET, stockVolatility: 0, bondVolatility: 0 }, 5);
+    for (const r of stock) expect(r).toBeCloseTo(0.07, 12);
+    for (const r of bond) expect(r).toBeCloseTo(0.04, 12);
+  });
+});
+
 describe('runMonteCarloSimulation', () => {
-  const params: MonteCarloParams = {
-    numTrials: 200,
-    numYears: 30,
-    seed: 42,
-    stockMean: 0.08,
-    stockVol: 0.17,
-    bondMean: 0.04,
-    bondVol: 0.06,
-    correlation: -0.2,
-    stockAllocation: 0.75,
-    initialPortfolio: 1_000_000,
-    annualCashFlows: new Array(30).fill(-40_000),
+  const params = { numTrials: 200, numYears: 30, seed: 42, market: MARKET };
+
+  // Buy and hold: $1 in stocks, "failing" in the first year it is under $0.80
+  const holdStocks: TrialRunner = (market, portfolioByYear) => {
+    let balance = 1;
+    let failureYear: number | null = null;
+    for (let year = 0; year < portfolioByYear.length; year++) {
+      balance *= 1 + market.stock[year];
+      portfolioByYear[year] = balance;
+      if (balance < 0.8 && failureYear === null) failureYear = year;
+    }
+    return failureYear;
   };
 
   it('is reproducible for the same seed', () => {
-    const first = runMonteCarloSimulation(params);
-    const second = runMonteCarloSimulation(params);
-    expect(second).toEqual(first);
+    expect(runMonteCarloSimulation(params, holdStocks)).toEqual(
+      runMonteCarloSimulation(params, holdStocks),
+    );
   });
 
-  it('returns ordered percentiles for every year', () => {
-    const result = runMonteCarloSimulation(params);
-    expect(result.successRate).toBeGreaterThanOrEqual(0);
-    expect(result.successRate).toBeLessThanOrEqual(1);
+  it('returns ordered percentiles for every year and counts every failure once', () => {
+    const result = runMonteCarloSimulation(params, holdStocks);
     expect(result.percentilesByYear).toHaveLength(params.numYears);
     for (const p of result.percentilesByYear) {
       expect(p.p10).toBeLessThanOrEqual(p.p25);
@@ -74,53 +101,24 @@ describe('runMonteCarloSimulation', () => {
       expect(p.p50).toBeLessThanOrEqual(p.p75);
       expect(p.p75).toBeLessThanOrEqual(p.p90);
     }
+    const failures = result.failureYearDistribution.reduce((sum, f) => sum + f.count, 0);
+    expect(failures).toBeGreaterThan(0);
+    expect(result.successRate).toBeCloseTo(1 - failures / params.numTrials, 12);
   });
 
-  // With zero volatility every trial is the deterministic blended path, which
-  // pins the deterministic-alignment fixes: cash flows apply BEFORE growth,
-  // and stockMean is the STOCK return blended with bonds by allocation.
-  it('applies cash flows before growth using the deterministic blend convention', () => {
-    const result = runMonteCarloSimulation({
-      numTrials: 10,
-      numYears: 3,
-      seed: 7,
-      stockMean: 0.10,
-      stockVol: 0,
-      bondMean: 0.04,
-      bondVol: 0,
-      correlation: 0,
-      stockAllocation: 0.75,
-      initialPortfolio: 1_000_000,
-      annualCashFlows: [-100_000, -100_000, -100_000],
-    });
-
-    // blended return = 0.75 * 0.10 + 0.25 * 0.04 = 0.085
-    let expected = 1_000_000;
-    for (let y = 0; y < 3; y++) {
-      expected = (expected - 100_000) * 1.085;
-      expect(result.percentilesByYear[y].year).toBe(y); // 0-based year index
-      expect(result.percentilesByYear[y].p50).toBeCloseTo(expected, 2);
-    }
-    expect(result.successRate).toBe(1);
-  });
-
-  it('reports the ruin year as a 0-based index consistent with percentiles', () => {
-    const result = runMonteCarloSimulation({
-      numTrials: 20,
-      numYears: 4,
-      seed: 7,
-      stockMean: 0.10,
-      stockVol: 0,
-      bondMean: 0.04,
-      bondVol: 0,
-      correlation: 0,
-      stockAllocation: 0.75,
-      initialPortfolio: 100_000,
-      annualCashFlows: new Array(4).fill(-60_000),
-    });
-
-    // Year 0: (100k - 60k) * 1.085 = 43.4k; year 1: 43.4k - 60k < 0 -> ruin
-    expect(result.successRate).toBe(0);
-    expect(result.failureYearDistribution).toEqual([{ year: 1, count: 20 }]);
+  it('interpolates percentiles and reports years as 0-based indexes', () => {
+    let trial = 0;
+    const result = runMonteCarloSimulation(
+      { ...params, numTrials: 5, numYears: 2 },
+      (_market, portfolioByYear) => {
+        portfolioByYear[0] = trial * 10; // 0, 10, 20, 30, 40
+        portfolioByYear[1] = 7;
+        return trial++ === 0 ? 1 : null;
+      },
+    );
+    expect(result.percentilesByYear[0]).toEqual({ year: 0, p10: 4, p25: 10, p50: 20, p75: 30, p90: 36 });
+    expect(result.percentilesByYear[1].p50).toBe(7);
+    expect(result.failureYearDistribution).toEqual([{ year: 1, count: 1 }]);
+    expect(result.successRate).toBe(0.8);
   });
 });

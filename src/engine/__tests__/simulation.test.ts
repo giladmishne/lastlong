@@ -1,0 +1,318 @@
+// ============================================================================
+// The shared year-by-year simulation: properties that must hold for any plan,
+// stress events, and funding regressions. Expected values are derived by hand
+// or from an identity, not copied from engine output.
+// ============================================================================
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import {
+  buildSchedule,
+  runFullSimulation,
+  runPlanMonteCarlo,
+  simulatePlan,
+} from '@/engine/projection';
+import { STRESS_EVENT_PRESETS } from '@/engine/types';
+import type { FirePlan, StressEvent } from '@/engine/types';
+import { createDefaultPlan } from '@/store/defaults';
+
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-07-11T12:00:00Z'));
+});
+
+afterAll(() => {
+  vi.useRealTimers();
+});
+
+const TRIALS = 400;
+const STRATEGIES = ['constant', 'percentOfPortfolio', 'guardrails', 'vpw'] as const;
+
+function makePlan(change: (plan: FirePlan) => void = () => {}): FirePlan {
+  const plan = createDefaultPlan();
+  plan.assumptions.monteCarloTrials = TRIALS;
+  change(plan);
+  return plan;
+}
+
+function clearAssets(plan: FirePlan) {
+  Object.assign(plan.assets, {
+    taxableBrokerage: 0, traditional401k: 0, traditionalIRA: 0, rothIRA: 0,
+    rothContributions: 0, hsa: 0, cashSavings: 0, annual401kContribution: 0,
+    annualRothContribution: 0, annualTaxableContribution: 0, annualHSAContribution: 0,
+  });
+}
+
+function retire(plan: FirePlan, age: number) {
+  clearAssets(plan);
+  plan.personal.age = age;
+  plan.assumptions.targetRetirementAge = age;
+  plan.income.earnedIncome = 0;
+}
+
+function crash(change: Partial<StressEvent> = {}): StressEvent {
+  return {
+    id: 'crash', type: 'custom', name: 'Crash', description: '', marketDropPercent: -40,
+    incomeLossPercent: 0, incomeLossDurationYears: 0, extraExpenseAnnual: 0,
+    extraExpenseDurationYears: 0, inflationSpike: 0, recoveryYears: 4, startAge: 66,
+    enabled: true, ...change,
+  };
+}
+
+function inherit(change: Partial<FirePlan['inheritances'][number]> = {}) {
+  return {
+    id: 'inheritance', description: 'Inheritance', amount: 1_000_000, expectedAge: 66,
+    probability: 1, taxable: false, isRetirementAccount: false, ...change,
+  };
+}
+
+const PLANS: Record<string, FirePlan> = {
+  'default, retiring at 60': makePlan(),
+  'saver with little so far': makePlan((plan) => {
+    clearAssets(plan);
+    plan.personal.age = 30;
+    plan.assets.annual401kContribution = 24_500;
+    plan.assumptions.targetRetirementAge = 65;
+  }),
+  'retired at 62 on taxable and Roth': makePlan((plan) => {
+    retire(plan, 62);
+    plan.income.estimatedSSBenefit = 2_500;
+    plan.assets.taxableBrokerage = 1_200_000;
+    plan.assets.rothIRA = 600_000;
+  }),
+  'married, retired at 66 on traditional': makePlan((plan) => {
+    retire(plan, 66);
+    plan.personal.filingStatus = 'married';
+    plan.personal.spouseAge = 64;
+    plan.personal.spouseLifeExpectancy = 92;
+    plan.income.estimatedSSBenefit = 2_800;
+    plan.income.spouseSSBenefit = 1_200;
+    plan.assets.traditional401k = 1_600_000;
+    plan.assets.cashSavings = 150_000;
+  }),
+};
+
+function successRate(plan: FirePlan): number {
+  return runPlanMonteCarlo(buildSchedule(plan)).successRate;
+}
+
+// Thousands of trials per test: allow for a busy machine
+describe('properties of the simulation', { timeout: 60_000 }, () => {
+  const marketPresets = Object.entries(STRESS_EVENT_PRESETS).filter(
+    ([, preset]) => preset.marketDropPercent < 0,
+  );
+
+  // Guardrails are left out on purpose: a crash makes them cut living expenses
+  // for good, and a plan that spends less can be easier to fund.
+  for (const strategy of ['constant', 'percentOfPortfolio', 'vpw'] as const) {
+    it.each(Object.keys(PLANS))(`a crash never raises success (${strategy}): %s`, (name) => {
+      const plan = structuredClone(PLANS[name]);
+      plan.assumptions.withdrawalStrategy = strategy;
+      const base = successRate(plan);
+      for (const [key, preset] of marketPresets) {
+        for (const yearsAway of [0, 5, 15, 25]) {
+          const event = { ...preset, id: key, enabled: true, startAge: plan.personal.age + yearsAway };
+          const stressed = successRate({ ...plan, stressEvents: [event] });
+          expect(stressed, `${key} in ${yearsAway} years`).toBeLessThanOrEqual(base);
+        }
+      }
+    });
+  }
+
+  it.each(Object.keys(PLANS))('more savings never lower success: %s', (name) => {
+    for (const withdrawalStrategy of ['constant', 'percentOfPortfolio', 'vpw'] as const) {
+      const plan = structuredClone(PLANS[name]);
+      plan.assumptions.withdrawalStrategy = withdrawalStrategy;
+      const base = successRate(plan);
+      for (const account of ['taxableBrokerage', 'traditional401k', 'rothIRA', 'cashSavings'] as const) {
+        const richer = structuredClone(plan);
+        richer.assets[account] += 150_000;
+        expect(successRate(richer), `${withdrawalStrategy}, ${account}`).toBeGreaterThanOrEqual(base);
+      }
+    }
+  });
+
+  it.each(STRATEGIES)('zero-volatility Monte Carlo equals the fixed projection (%s)', (strategy) => {
+    for (const source of Object.values(PLANS)) {
+      const plan = structuredClone(source);
+      plan.assumptions.withdrawalStrategy = strategy;
+      plan.assumptions.simulationMethod = 'fixed';
+      plan.assumptions.monteCarloTrials = 2;
+      plan.assumptions.useGlidePath = true;
+      plan.stressEvents = [crash({ startAge: plan.personal.age + 3 })];
+      plan.inheritances = [inherit({ amount: 200_000, expectedAge: plan.personal.age + 5 })];
+
+      const fixed = runFullSimulation(plan);
+      const trials = runPlanMonteCarlo(buildSchedule(plan), { stock: 0, bond: 0 });
+      expect(trials.successRate).toBe(fixed.successRate);
+      trials.percentilePortfolios.forEach((p, i) => {
+        expect(p.year).toBe(fixed.projections[i].year);
+        expect(Math.abs(p.p10 - fixed.projections[i].portfolioEnd)).toBeLessThanOrEqual(1);
+        expect(p.p90).toBe(p.p10);
+      });
+    }
+  });
+
+  it('does not depend on the order of overlapping stress events', () => {
+    const plan = makePlan();
+    const events = [
+      { ...STRESS_EVENT_PRESETS.greatDepression, id: 'a', enabled: true, startAge: 58 },
+      { ...STRESS_EVENT_PRESETS.stagflation, id: 'b', enabled: true, startAge: 60 },
+      { ...STRESS_EVENT_PRESETS.recession2008, id: 'c', enabled: true, startAge: 60 },
+    ];
+    const forward = runPlanMonteCarlo(buildSchedule({ ...plan, stressEvents: events }));
+    const reversed = runPlanMonteCarlo(
+      buildSchedule({ ...plan, stressEvents: [...events].reverse() }),
+    );
+    expect(reversed.successRate).toBe(forward.successRate);
+    reversed.percentilePortfolios.forEach((p, i) => {
+      expect(Math.abs(p.p50 - forward.percentilePortfolios[i].p50)).toBeLessThanOrEqual(1);
+    });
+  });
+});
+
+describe('stress events', () => {
+  // A trillion dollars in a Roth: yearly costs vanish next to it and nothing is
+  // taxed, so the portfolio is the product of the yearly growth factors.
+  const WEALTH = 1e12;
+  function growthPath(events: StressEvent[], stockReturns: number[], stockAllocation = 1) {
+    const plan = makePlan((p) => {
+      retire(p, 66);
+      p.personal.lifeExpectancy = 65 + stockReturns.length;
+      p.assets.rothIRA = WEALTH;
+      p.assumptions.stockAllocation = stockAllocation;
+      p.stressEvents = events;
+    });
+    const portfolioByYear = new Float64Array(stockReturns.length);
+    simulatePlan(
+      buildSchedule(plan),
+      { stock: stockReturns, bond: stockReturns.map(() => 0) },
+      [],
+      { portfolioByYear },
+    );
+    return Array.from(portfolioByYear, (value) => value / WEALTH);
+  }
+
+  function expectPath(actual: number[], expected: number[]) {
+    expect(actual).toHaveLength(expected.length);
+    actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 5));
+  }
+
+  it('applies a drop and its recovery on top of each sampled return', () => {
+    // -40% recovering over 4 years: levels 0.6, 0.7, 0.8, 0.9, 1 times the market
+    expectPath(growthPath([crash()], [0.1, -0.2, 0.3, 0, 0.05]), [
+      1.1 * 0.6,
+      1.1 * 0.8 * 0.7,
+      1.1 * 0.8 * 1.3 * 0.8,
+      1.1 * 0.8 * 1.3 * 0.9,
+      1.1 * 0.8 * 1.3 * 1.05,
+    ]);
+  });
+
+  it('compounds overlapping events', () => {
+    const events = [crash({ id: 'a' }), crash({ id: 'b', marketDropPercent: -50, recoveryYears: 2 })];
+    expectPath(growthPath(events, [0, 0, 0, 0, 0]), [0.6 * 0.5, 0.7 * 0.75, 0.8, 0.9, 1]);
+  });
+
+  it('hits only the stock share, and keeps a drop without recovery', () => {
+    expectPath(growthPath([crash({ recoveryYears: 0 })], [0, 0], 0.5), [0.8, 0.8]);
+    expectPath(growthPath([crash()], [0, 0, 0, 0, 0], 0.5), [0.8, 0.85, 0.9, 0.95, 1]);
+  });
+
+  it('ignores a crash that started before today', () => {
+    expectPath(growthPath([crash({ startAge: 64 })], [0, 0, 0]), [1, 1, 1]);
+  });
+
+  it('adds the inflation spike to both inflation rates, for at most five years', () => {
+    const plan = makePlan((p) => {
+      p.stressEvents = [crash({ startAge: 50, inflationSpike: 0.06, recoveryYears: 10 })];
+    });
+    const byAge = new Map(buildSchedule(plan).years.map((y) => [y.age, y]));
+    for (let age = 41; age <= 60; age++) {
+      const spike = age >= 50 && age < 55 ? 0.06 : 0;
+      const now = byAge.get(age)!;
+      const before = byAge.get(age - 1)!;
+      expect(now.priceIndex / before.priceIndex).toBeCloseTo(1.03 + spike, 10);
+      expect(now.healthcarePriceIndex / before.healthcarePriceIndex).toBeCloseTo(1.055 + spike, 10);
+    }
+  });
+});
+
+describe('funding', () => {
+  function expectFullyFunded(plan: FirePlan) {
+    plan.assumptions.simulationMethod = 'fixed';
+    const { projections, successRate: success } = runFullSimulation(plan);
+    expect(projections.filter((p) => p.unfundedExpenses > 0)).toEqual([]);
+    expect(success).toBe(1);
+    // Money in = money out, so the withdrawal really covers the tax it causes
+    for (const p of projections) {
+      const moneyIn = p.totalIncome - p.inheritanceReceived;
+      const moneyOut = p.totalExpenses + p.totalTax + p.portfolioContributions;
+      expect(Math.abs(moneyIn - moneyOut)).toBeLessThanOrEqual(4); // rounded fields
+    }
+  }
+
+  it('solves the withdrawal when most of each extra dollar goes to tax', () => {
+    expectFullyFunded(makePlan((plan) => {
+      retire(plan, 60);
+      plan.assets.traditional401k = 60_000_000;
+      plan.expenses.retirementSpendingOverride = 1_000_000;
+      plan.personal.stateEffectiveTaxRate = 0.4;
+      plan.assumptions.withdrawalStrategy = 'percentOfPortfolio';
+      plan.assumptions.withdrawalRate = 0.02;
+    }));
+  });
+
+  it('withdraws to pay the tax on a taxable inheritance while working', () => {
+    expectFullyFunded(makePlan((plan) => {
+      plan.assets.taxableBrokerage = 5_000_000;
+      plan.inheritances = [inherit({ amount: 500_000, expectedAge: 45, taxable: true })];
+    }));
+  });
+
+  it('gives cash the cash return and no market risk in Monte Carlo', () => {
+    const plan = makePlan((p) => {
+      retire(p, 66);
+      p.assets.cashSavings = 5_000_000;
+    });
+    const { projections, monteCarloResults } = runFullSimulation(plan);
+    monteCarloResults!.percentilePortfolios.forEach((p, i) => {
+      const row = projections[i];
+      expect(p.p10).toBe(p.p90);
+      expect(Math.abs(p.p50 - (row.portfolioStart + row.portfolioWithdrawals) * 1.04)).toBeLessThan(3);
+    });
+  });
+
+  it('draws inheritances per trial, and uses the expected value in fixed mode', () => {
+    // Nothing but the inheritance pays for this retirement
+    const plan = makePlan((p) => {
+      retire(p, 66);
+      p.assumptions.monteCarloTrials = 2_000;
+      p.inheritances = [inherit({ amount: 50_000_000, probability: 0.3 })];
+    });
+    const { projections, successRate: success } = runFullSimulation(plan);
+    expect(Math.abs(success - 0.3)).toBeLessThan(0.03); // 3 standard errors
+    expect(projections[0].inheritanceReceived).toBe(15_000_000);
+  });
+
+  it('keeps market paths unchanged when an inheritance is added', () => {
+    const plan = makePlan();
+    const unlikely = { ...plan, inheritances: [inherit({ probability: 0 })] };
+    expect(runPlanMonteCarlo(buildSchedule(unlikely))).toEqual(
+      runPlanMonteCarlo(buildSchedule(plan)),
+    );
+  });
+
+  it.each(STRATEGIES)('measures financial independence on baseline spending (%s)', (strategy) => {
+    // $20k living + healthcare against 4% of $5M
+    const plan = makePlan((p) => {
+      retire(p, 66);
+      p.assets.rothIRA = 5_000_000;
+      p.housing.ownsHome = false;
+      p.expenses.categories = [{ name: 'Living', annual: 20_000 }];
+      p.assumptions.withdrawalStrategy = strategy;
+      p.assumptions.simulationMethod = 'fixed';
+    });
+    expect(runFullSimulation(plan).fireAge).toBe(66);
+  });
+});

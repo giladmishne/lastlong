@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { runFullSimulation } from '@/engine/projection';
-import type { FirePlan, YearProjection } from '@/engine/types';
+import type { FirePlan, StressEvent, YearProjection } from '@/engine/types';
 import { createDefaultPlan } from '@/store/defaults';
 
 // Freeze time like projection.test.ts: the engine derives the start year and
@@ -52,6 +52,24 @@ function retiredPlan(): FirePlan {
   return plan;
 }
 
+function permanentCrash(startAge: number, marketDropPercent: number): StressEvent {
+  return {
+    id: 'crash',
+    type: 'recession',
+    name: 'Crash',
+    description: '',
+    marketDropPercent,
+    incomeLossPercent: 0,
+    incomeLossDurationYears: 0,
+    extraExpenseAnnual: 0,
+    extraExpenseDurationYears: 0,
+    inflationSpike: 0,
+    recoveryYears: 0, // permanent drop: no catch-up returns
+    startAge,
+    enabled: true,
+  };
+}
+
 // Discretionary spending in today's dollars (uses the stress-aware index)
 function realDiscretionary(p: YearProjection): number {
   return p.livingExpenses / p.priceIndex;
@@ -73,23 +91,7 @@ describe('deterministic withdrawal strategies', () => {
   it('guardrails: cuts discretionary 10% after a crash pushes the rate above the band', () => {
     const plan = retiredPlan();
     plan.assumptions.withdrawalStrategy = 'guardrails';
-    plan.stressEvents = [
-      {
-        id: 'crash',
-        type: 'recession',
-        name: 'Crash',
-        description: '',
-        marketDropPercent: -50,
-        incomeLossPercent: 0,
-        incomeLossDurationYears: 0,
-        extraExpenseAnnual: 0,
-        extraExpenseDurationYears: 0,
-        inflationSpike: 0,
-        recoveryYears: 0, // permanent drop: no catch-up returns
-        startAge: 70,
-        enabled: true,
-      },
-    ];
+    plan.stressEvents = [permanentCrash(70, -50)];
 
     const { projections } = runFullSimulation(plan);
     const byAge = new Map(projections.map((p) => [p.age, p]));
@@ -120,21 +122,67 @@ describe('deterministic withdrawal strategies', () => {
     expect(ratios.every((r) => r > 0.999)).toBe(true);
   });
 
-  it('vpw: spending fraction rises with age and drains the portfolio by endAge', () => {
+  it('guardrails: a one-off cost in the first retirement year does not disable cuts', () => {
+    const plan = retiredPlan();
+    plan.assumptions.withdrawalStrategy = 'guardrails';
+    plan.oneOffExpenses = [{
+      id: 'roof', name: 'Roof', category: 'homeRenovation', amount: 100_000,
+      age: 66, recurring: false, inflationAdjusted: false,
+    }];
+    plan.stressEvents = [permanentCrash(70, -50)];
+
+    const byAge = new Map(runFullSimulation(plan).projections.map((p) => [p.age, p]));
+    expect(realDiscretionary(byAge.get(71)!)).toBeLessThan(
+      0.95 * realDiscretionary(byAge.get(66)!),
+    );
+  });
+
+  it('vpw: draws a rising share of the portfolio and empties it by endAge', () => {
     const plan = retiredPlan();
     plan.assumptions.withdrawalStrategy = 'vpw';
 
     const { projections } = runFullSimulation(plan);
-    const fractions = projections.map((p) => p.livingExpenses / p.portfolioStart);
-
-    for (let i = 1; i < fractions.length; i++) {
-      expect(fractions[i]).toBeGreaterThan(fractions[i - 1]);
+    const shares = projections.map((p) => -p.portfolioWithdrawals / p.portfolioStart);
+    for (let i = 1; i < shares.length; i++) {
+      expect(shares[i]).toBeGreaterThan(shares[i - 1]);
     }
 
-    // Final year (age 85 = endAge): remaining = 1 -> spend the whole balance
+    // First share: annuity-due over 20 years at the real return of a 75/25
+    // blend of 7% stocks and 4% bonds with 3% inflation
+    const real = (1 + 0.75 * 0.07 + 0.25 * 0.04) / 1.03 - 1;
+    let annuityDue = 0;
+    for (let k = 0; k < 20; k++) annuityDue += Math.pow(1 + real, -k);
+    expect(shares[0]).toBeCloseTo(1 / annuityDue, 4);
+
     const last = projections[projections.length - 1];
-    expect(Math.abs(last.livingExpenses - last.portfolioStart)).toBeLessThanOrEqual(2);
-    expect(last.portfolioEnd).toBeLessThan(1_000);
+    expect(last.portfolioEnd).toBeLessThanOrEqual(2);
+  });
+
+  it('vpw: pays housing, healthcare and taxes before living expenses in the final year', () => {
+    const plan = retiredPlan();
+    plan.assumptions.withdrawalStrategy = 'vpw';
+    plan.housing.ownsHome = true;
+    plan.assets.traditional401k = 1_000_000; // the last withdrawal is heavily taxed
+
+    const { projections, successRate } = runFullSimulation(plan);
+    expect(projections.filter((p) => p.unfundedExpenses > 0)).toEqual([]);
+    expect(successRate).toBe(1);
+
+    const last = projections[projections.length - 1];
+    expect(last.housing).toBeGreaterThan(0);
+    expect(last.totalTax).toBeGreaterThan(0);
+    expect(last.livingExpenses).toBeGreaterThan(0);
+    const spent = last.livingExpenses + last.housing + last.healthcare + last.totalTax;
+    expect(Math.abs(spent - last.portfolioStart)).toBeLessThanOrEqual(3);
+  });
+
+  it('never spends a negative amount when fixed needs exceed the vpw draw', () => {
+    const plan = retiredPlan();
+    plan.assumptions.withdrawalStrategy = 'vpw';
+    plan.assets.taxableBrokerage = 50_000;
+    for (const p of runFullSimulation(plan).projections) {
+      expect(p.livingExpenses).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 
@@ -176,5 +224,32 @@ describe('Monte Carlo withdrawal strategies (per-trial)', () => {
     // The plan must actually be marginal for the comparison to mean anything
     expect(constant.successRate).toBeLessThan(0.95);
     expect(adaptive.successRate).toBeGreaterThan(constant.successRate);
+  });
+
+  it('taxes each trial on its own withdrawals: $3M taxable with vpw is nearly always funded', () => {
+    const plan = retiredPlan();
+    plan.personal.age = 60;
+    plan.personal.lifeExpectancy = 95;
+    plan.housing.ownsHome = true;
+    plan.assets.taxableBrokerage = 3_000_000;
+    plan.assets.taxableCostBasisPercent = 0.6;
+    plan.assumptions.simulationMethod = 'monteCarlo';
+    plan.assumptions.monteCarloTrials = 500;
+    plan.assumptions.withdrawalStrategy = 'vpw';
+    expect(runFullSimulation(plan).successRate).toBeGreaterThan(0.95);
+  });
+
+  it('guardrails keep working when a lump sum lands in the first retirement year', () => {
+    const plan = retiredPlan();
+    plan.assumptions.simulationMethod = 'monteCarlo';
+    plan.assumptions.monteCarloTrials = 1_000;
+    plan.expenses.categories = [{ name: 'Living', annual: 70_000 }];
+    plan.inheritances = [{
+      id: 'i', description: 'Lump sum', amount: 100_000, expectedAge: 66,
+      probability: 1, taxable: false, isRetirementAccount: false,
+    }];
+    const constant = runFullSimulation(plan).successRate;
+    plan.assumptions.withdrawalStrategy = 'guardrails';
+    expect(runFullSimulation(plan).successRate).toBeGreaterThan(constant + 0.1);
   });
 });

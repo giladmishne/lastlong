@@ -180,13 +180,26 @@ export interface StressEvent {
   name: string;
   description: string;
   // Effects
-  marketDropPercent: number; // e.g., -40 for 2008
+  /**
+   * Stock drop in the start year, on top of that year's normal return (e.g. -40
+   * for 2008). Zero or negative; positive values are ignored.
+   */
+  marketDropPercent: number;
   incomeLossPercent: number; // e.g., -100 for full job loss
   incomeLossDurationYears: number;
   extraExpenseAnnual: number;
   extraExpenseDurationYears: number;
-  inflationSpike: number; // override inflation rate during event
-  recoveryYears: number; // years for market to recover
+  /**
+   * Decimal ADDED to normal annual inflation, general and healthcare (0.06 with
+   * 3% inflation = 9%). Lasts as long as the event, at most
+   * MAX_INFLATION_SPIKE_YEARS (see projection.ts). Negative lowers inflation.
+   */
+  inflationSpike: number;
+  /**
+   * Years for stocks held through the drop to climb back to where they would
+   * have been; 0 = the drop is permanent.
+   */
+  recoveryYears: number;
   // When
   startAge: number;
   enabled: boolean;
@@ -378,6 +391,9 @@ export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategory[] = [
 
 // ---------------------------------------------------------------------------
 // Stress Event Presets
+//
+// inflationSpike is on top of normal inflation. Recessions whose inflation was
+// normal or lower use 0, so that a crash never makes a plan cheaper.
 // ---------------------------------------------------------------------------
 
 export const STRESS_EVENT_PRESETS: Record<
@@ -394,7 +410,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 1,
     extraExpenseAnnual: 0,
     extraExpenseDurationYears: 0,
-    inflationSpike: 0.02,
+    inflationSpike: 0,
     recoveryYears: 5,
   },
   greatDepression: {
@@ -407,7 +423,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 3,
     extraExpenseAnnual: 0,
     extraExpenseDurationYears: 0,
-    inflationSpike: -0.02,
+    inflationSpike: 0,
     recoveryYears: 10,
   },
   aiDisruption: {
@@ -420,7 +436,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 3,
     extraExpenseAnnual: 10000,
     extraExpenseDurationYears: 3,
-    inflationSpike: 0.04,
+    inflationSpike: 0.01,
     recoveryYears: 5,
   },
   stagflation: {
@@ -433,7 +449,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 0,
     extraExpenseAnnual: 15000,
     extraExpenseDurationYears: 5,
-    inflationSpike: 0.09,
+    inflationSpike: 0.06,
     recoveryYears: 8,
   },
   healthCrisis: {
@@ -459,7 +475,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 2,
     extraExpenseAnnual: 0,
     extraExpenseDurationYears: 0,
-    inflationSpike: 0.01,
+    inflationSpike: 0,
     recoveryYears: 6,
   },
   pandemic: {
@@ -472,7 +488,7 @@ export const STRESS_EVENT_PRESETS: Record<
     incomeLossDurationYears: 1,
     extraExpenseAnnual: 5000,
     extraExpenseDurationYears: 2,
-    inflationSpike: 0.05,
+    inflationSpike: 0.02,
     recoveryYears: 2,
   },
 };

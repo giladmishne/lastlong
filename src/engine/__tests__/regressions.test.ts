@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { runFullSimulation } from '@/engine/projection';
-import { runMonteCarloSimulation } from '@/engine/monte-carlo';
 import { calculateFICA } from '@/engine/tax-engine';
 import { createDefaultPlan } from '@/store/defaults';
 import { normalizePlan } from '@/store/plan-store';
@@ -110,32 +109,5 @@ describe('projection correctness regressions', () => {
     expect(plan.expenses.categories.length).toBeGreaterThan(0);
     expect(plan.children[0].collegeType).toBe('none');
     expect(plan.income.incomeChanges[0].newIncome).toBe(0);
-  });
-
-  it('uses annual glide-path allocations and stress return overrides in Monte Carlo', () => {
-    const base = {
-      numTrials: 1,
-      numYears: 2,
-      seed: 42,
-      stockMean: 0.1,
-      stockVol: 0,
-      bondMean: 0,
-      bondVol: 0,
-      correlation: 0,
-      initialPortfolio: 100,
-      annualCashFlows: [0, 0],
-    };
-
-    const glide = runMonteCarloSimulation({ ...base, stockAllocation: [1, 0] });
-    const constant = runMonteCarloSimulation({ ...base, stockAllocation: 1 });
-    const stressed = runMonteCarloSimulation({
-      ...base,
-      stockAllocation: [1, 0],
-      stockReturnOverrides: [-0.5, null],
-    });
-
-    expect(glide.medianEndingPortfolio).toBeCloseTo(110);
-    expect(constant.medianEndingPortfolio).toBeCloseTo(121);
-    expect(stressed.medianEndingPortfolio).toBeCloseTo(50);
   });
 });
